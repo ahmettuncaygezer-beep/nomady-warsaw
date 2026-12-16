@@ -1,0 +1,121 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-cinema: #141311;
+  --bg-surface: #faf9f6;
+  --ink: #181614;
+  --brand: #1f6b4e;
+  --brand-dark: #16523b;
+  --brand-light: #2e8b67;
+  --brand-soft: #eaf4ef;
+  --amber: #b58342;
+  --emerald: #2d6a4f;
+}
+
+::selection {
+  background: rgba(31, 107, 78, 0.16);
+  color: #16523b;
+}
+
+html,
+body {
+  overflow-x: clip;
+  background-color: #faf9f6;
+  color: #181614;
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-display {
+  font-family: 'Outfit', 'Plus Jakarta Sans', system-ui, sans-serif;
+}
+
+.font-serif-editorial {
+  font-family: 'Newsreader', Georgia, serif;
+}
+
+/* Fluid cinema headline scale */
+.cinema-title {
+  font-size: clamp(2.1rem, 5.2vw, 4.75rem);
+  line-height: 1.02;
+  letter-spacing: -0.03em;
+}
+
+.cinema-subtitle {
+  font-size: clamp(1rem, 1.45vw, 1.25rem);
+  line-height: 1.5;
+}
+
+/* Hide scrollbars cleanly where horizontal carousels exist */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Custom calm architectural Leaflet popups & divIcons */
+.leaflet-container {
+  position: relative;
+  z-index: 0;
+  isolation: isolate;
+  font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+  background: #eae6df;
+}
+
+.leaflet-tile-pane {
+  filter: saturate(0.86) contrast(0.98);
+}
+
+.nomady-popup .leaflet-popup-content-wrapper {
+  border-radius: 16px;
+  padding: 0;
+  overflow: hidden;
+  box-shadow: 0 18px 40px rgba(20, 19, 17, 0.2);
+  border: 1px solid rgba(24, 22, 20, 0.08);
+}
+
+.nomady-popup .leaflet-popup-content {
+  margin: 0;
+  width: 246px !important;
+}
+
+.nomady-popup .leaflet-popup-tip {
+  background: #ffffff;
+}
+
+.nomad-live-ring {
+  box-shadow: 0 0 0 4px rgba(45, 106, 79, 0.24);
+}
+
+/* Safe area bottom padding & iOS touch polish on mobile */
+@media (max-width: 767px) {
+  .mobile-bottom-pad {
+    padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* Prevent iOS Safari zoom on form focus without shrinking utility pills */
+  form input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  form textarea {
+    font-size: 16px;
+  }
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.mobile-scroll-fade {
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 20px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 20px), transparent 100%);
+}
+@media (min-width: 640px) {
+  .mobile-scroll-fade {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}

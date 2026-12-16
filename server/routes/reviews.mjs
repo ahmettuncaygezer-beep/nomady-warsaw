@@ -1,0 +1,190 @@
+import express from 'express';
+import { db } from '../db.mjs';
+import { optionalAuth, requireAuth } from '../auth.mjs';
+import { clipText } from '../security.mjs';
+import { enforceTextSafety } from '../moderation.mjs';
+
+const router = express.Router();
+export const pollsRouter = express.Router();
+
+export function recalculateRatings(targetType, targetId, sellerId) {
+  if (targetType === 'listing') {
+    const stats = db.prepare(`
+      SELECT COUNT(*) AS cnt, COALESCE(AVG(rating), 0) AS avg_r
+      FROM reviews WHERE target_type = 'listing' AND target_id = ? AND status = 'published'
+    `).get(targetId);
+    db.prepare('UPDATE listings SET rating_avg = ?, rating_count = ? WHERE id = ?')
+      .run(stats.cnt > 0 ? Math.round(stats.avg_r * 100) / 100 : 0, stats.cnt, targetId);
+  }
+  if (sellerId) {
+    const sStats = db.prepare(`
+      SELECT COUNT(*) AS cnt, COALESCE(AVG(rating), 0) AS avg_r
+      FROM reviews WHERE seller_id = ? AND status = 'published'
+    `).get(sellerId);
+    db.prepare('UPDATE users SET rating_avg = ?, rating_count = ? WHERE id = ?')
+      .run(sStats.cnt > 0 ? Math.round(sStats.avg_r * 100) / 100 : 0, sStats.cnt, sellerId);
+  }
+}
+
+router.get('/', optionalAuth, (req, res) => {
+  const { target_type, target_id } = req.query;
+  const where = ["r.status = 'published'"];
+  const params = [];
+  if (target_type) { where.push('r.target_type = ?'); params.push(String(target_type)); }
+  if (target_id) { where.push('r.target_id = ?'); params.push(Number(target_id)); }
+
+  const rows = db.prepare(`
+    SELECT r.*, u.name AS author_name, u.avatar_url AS author_avatar, u.home_city AS author_city
+    FROM reviews r
+    JOIN users u ON u.id = r.author_id
+    WHERE ${where.join(' AND ')}
+    ORDER BY r.created_at DESC
+  `).all(...params);
+  res.json({ reviews: rows });
+});
+
+router.post('/', requireAuth, (req, res) => {
+  try {
+    const b = req.body || {};
+    const targetType = ['listing', 'event', 'seller'].includes(b.target_type) ? b.target_type : 'listing';
+    const targetId = Number(b.target_id);
+    const rating = Math.min(5, Math.max(1, Number(b.rating) || 5));
+    const accuracy = Math.min(5, Math.max(1, Number(b.accuracy_rating) || rating));
+    const communication = Math.min(5, Math.max(1, Number(b.communication_rating) || rating));
+    const handover = Math.min(5, Math.max(1, Number(b.handover_rating) || rating));
+    const value = Math.min(5, Math.max(1, Number(b.value_rating) || rating));
+    const comment = clipText(b.comment || '', 1500);
+
+    if (!Number.isInteger(targetId) || targetId <= 0 || !comment) {
+      return res.status(400).json({ error: 'Target and comment are required.' });
+    }
+    const safeCheck = enforceTextSafety(req, { comment }, { actionType: 'review_create', checkPhone: true });
+    if (!safeCheck.ok) {
+      return res.status(safeCheck.status).json({ error: safeCheck.error, code: safeCheck.code });
+    }
+
+    let sellerId = null;
+    if (targetType === 'listing') {
+      const l = db.prepare('SELECT seller_id FROM listings WHERE id = ?').get(targetId);
+      if (!l) return res.status(404).json({ error: 'Listing not found.' });
+      sellerId = l.seller_id;
+    } else if (targetType === 'event') {
+      const e = db.prepare('SELECT organizer_id FROM events WHERE id = ?').get(targetId);
+      if (!e) return res.status(404).json({ error: 'Event not found.' });
+      sellerId = e.organizer_id;
+    } else if (targetType === 'seller') {
+      const u = db.prepare("SELECT id FROM users WHERE id = ? AND status = 'active'").get(targetId);
+      if (!u) return res.status(404).json({ error: 'User not found.' });
+      sellerId = targetId;
+    }
+
+    if (sellerId && sellerId === req.user.id) {
+      return res.status(400).json({ error: 'You cannot review your own listing, event, or profile.' });
+    }
+
+    const dup = db
+      .prepare('SELECT id FROM reviews WHERE author_id = ? AND target_type = ? AND target_id = ?')
+      .get(req.user.id, targetType, targetId);
+    if (dup) {
+      return res.status(409).json({ error: 'You have already reviewed this item.' });
+    }
+
+    const info = db.prepare(`
+      INSERT INTO reviews (
+        author_id, target_type, target_id, seller_id, rating,
+        accuracy_rating, communication_rating, handover_rating, value_rating, comment
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(req.user.id, targetType, targetId, sellerId, rating, accuracy, communication, handover, value, comment);
+
+    recalculateRatings(targetType, targetId, sellerId);
+
+    const created = db.prepare(`
+      SELECT r.*, u.name AS author_name, u.avatar_url AS author_avatar, u.home_city AS author_city
+      FROM reviews r JOIN users u ON u.id = r.author_id WHERE r.id = ?
+    `).get(info.lastInsertRowid);
+    res.status(201).json({ review: created });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+pollsRouter.get('/polls', optionalAuth, (req, res) => {
+  const { scope } = req.query;
+  const rows = scope
+    ? db.prepare('SELECT * FROM polls WHERE active = 1 AND scope = ?').all(String(scope))
+    : db.prepare('SELECT * FROM polls WHERE active = 1').all();
+
+  let userVotes = {};
+  if (req.user) {
+    const vRows = db.prepare("SELECT target_id, value FROM votes WHERE user_id = ? AND target_type = 'poll'").all(req.user.id);
+    for (const v of vRows) userVotes[v.target_id] = v.value;
+  }
+
+  res.json({
+    polls: rows.map((p) => ({
+      ...p,
+      options: JSON.parse(p.options_json || '[]'),
+      user_voted: userVotes[p.id] !== undefined,
+    })),
+  });
+});
+
+pollsRouter.post('/votes', requireAuth, (req, res) => {
+  try {
+    const { target_type, target_id, option_id } = req.body || {};
+    const tid = Number(target_id);
+    if (!target_type || !tid) return res.status(400).json({ error: 'target_type and target_id required.' });
+
+    if (target_type === 'poll') {
+      const poll = db.prepare('SELECT * FROM polls WHERE id = ?').get(tid);
+      if (!poll) return res.status(404).json({ error: 'Poll not found.' });
+      const existingVote = db.prepare("SELECT 1 FROM votes WHERE user_id = ? AND target_type = 'poll' AND target_id = ?").get(req.user.id, tid);
+      if (existingVote) return res.status(409).json({ error: 'You already voted in this poll.' });
+      const opts = JSON.parse(poll.options_json);
+      const found = opts.find((o) => o.id === option_id);
+      if (!found) return res.status(400).json({ error: 'Invalid poll option.' });
+      found.votes += 1;
+      db.prepare('UPDATE polls SET options_json = ? WHERE id = ?').run(JSON.stringify(opts), tid);
+      db.prepare("INSERT INTO votes (user_id, target_type, target_id, value) VALUES (?, 'poll', ?, 1)").run(req.user.id, tid);
+      return res.json({ poll: { ...poll, options: opts, user_voted: true } });
+    }
+
+    if (!['review', 'event', 'article'].includes(target_type)) {
+      return res.status(400).json({ error: 'Unsupported vote target.' });
+    }
+    const targetTable = target_type === 'review' ? 'reviews' : target_type === 'event' ? 'events' : 'articles';
+    if (!db.prepare(`SELECT 1 FROM ${targetTable} WHERE id = ?`).get(tid)) {
+      return res.status(404).json({ error: 'Vote target not found.' });
+    }
+
+    const exists = db.prepare('SELECT 1 FROM votes WHERE user_id = ? AND target_type = ? AND target_id = ?').get(req.user.id, target_type, tid);
+    const delta = exists ? -1 : 1;
+    if (exists) {
+      db.prepare('DELETE FROM votes WHERE user_id = ? AND target_type = ? AND target_id = ?').run(req.user.id, target_type, tid);
+    } else {
+      db.prepare('INSERT INTO votes (user_id, target_type, target_id, value) VALUES (?, ?, ?, 1)').run(req.user.id, target_type, tid);
+    }
+
+    if (target_type === 'review') {
+      db.prepare('UPDATE reviews SET helpful_count = MAX(0, helpful_count + ?) WHERE id = ?').run(delta, tid);
+      const row = db.prepare('SELECT helpful_count FROM reviews WHERE id = ?').get(tid);
+      return res.json({ voted: !exists, count: row?.helpful_count || 0 });
+    }
+    if (target_type === 'event') {
+      db.prepare('UPDATE events SET upvotes_count = MAX(0, upvotes_count + ?) WHERE id = ?').run(delta, tid);
+      const row = db.prepare('SELECT upvotes_count FROM events WHERE id = ?').get(tid);
+      return res.json({ voted: !exists, count: row?.upvotes_count || 0 });
+    }
+    if (target_type === 'article') {
+      db.prepare('UPDATE articles SET upvotes_count = MAX(0, upvotes_count + ?) WHERE id = ?').run(delta, tid);
+      const row = db.prepare('SELECT upvotes_count FROM articles WHERE id = ?').get(tid);
+      return res.json({ voted: !exists, count: row?.upvotes_count || 0 });
+    }
+
+    res.status(400).json({ error: 'Unsupported vote target.' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+export default router;
