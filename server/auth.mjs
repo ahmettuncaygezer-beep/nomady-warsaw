@@ -1,4 +1,4 @@
-import { ALLOW_DEMO_AUTH, JWT_SECRET, IS_PROD } from './env.mjs';
+import { ALLOW_DEMO_AUTH, JWT_SECRET, IS_PROD, RESOLVED_SITE_URL } from './env.mjs';
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { db } from './db.mjs';
@@ -282,7 +282,7 @@ export function getGoogleOAuthConfig(req) {
   const clientId = String(process.env.GOOGLE_CLIENT_ID || '').trim();
   const clientSecret = String(process.env.GOOGLE_CLIENT_SECRET || '').trim();
   const explicitRedirect = String(process.env.GOOGLE_REDIRECT_URI || '').trim();
-  let baseUrl = String(process.env.SITE_URL || '').trim().replace(/\/+$/, '');
+  let baseUrl = RESOLVED_SITE_URL;
   if (req) {
     const proto = req.get('x-forwarded-proto')?.split(',')[0]?.trim() || req.protocol || 'http';
     const host = req.get('x-forwarded-host')?.split(',')[0]?.trim() || req.get('host');

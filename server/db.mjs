@@ -1,9 +1,9 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DATA_DIR } from './env.mjs';
 import { SAFE_HANDOVER_HUBS } from './constants.mjs';
 
-const DATA_DIR = path.resolve(import.meta.dirname, '..', 'data');
 export const UPLOADS_DIR = path.resolve(DATA_DIR, 'uploads');
 export const DB_PATH = path.resolve(DATA_DIR, 'nomady.db');
 

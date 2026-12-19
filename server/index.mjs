@@ -1,4 +1,4 @@
-import { ALLOWED_ORIGINS, IS_PROD } from './env.mjs';
+import { ALLOWED_ORIGINS, IS_PROD, RESOLVED_SITE_URL } from './env.mjs';
 import express from 'express';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
@@ -223,7 +223,7 @@ app.get('/robots.txt', (_req, res) => {
 });
 app.get('/sitemap.xml', (_req, res) => {
   try {
-    const baseUrl = (process.env.SITE_URL || 'https://thenomady.com').replace(/\/+$/, '');
+    const baseUrl = (RESOLVED_SITE_URL || 'https://thenomady.com').replace(/\/+$/, '');
     const entries = [
       { loc: '/', changefreq: 'daily', priority: '1.0' },
       { loc: '/marketplace', changefreq: 'hourly', priority: '0.9' },
@@ -287,7 +287,12 @@ app.get('/sitemap.xml', (_req, res) => {
 });
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, city: 'Warsaw', currency: 'PLN', primaryLang: 'en', secondaryLang: 'pl' });
+  try {
+    db.prepare('SELECT 1 AS ok').get();
+    res.json({ ok: true, city: 'Warsaw', currency: 'PLN', primaryLang: 'en', secondaryLang: 'pl' });
+  } catch {
+    res.status(503).json({ ok: false, error: 'Database unavailable.' });
+  }
 });
 
 app.get('/api/site-settings', (_req, res) => {
@@ -408,6 +413,7 @@ app.use((err, req, res, _next) => {
   res.status(status).json({ error: publicMsg });
 });
 
-app.listen(PORT, () => {
-  console.log(`Nomady Warsaw server listening on http://localhost:${PORT}`);
+const HOST = process.env.HOST || '0.0.0.0';
+app.listen(PORT, HOST, () => {
+  console.log(`Nomady Warsaw server listening on http://${HOST}:${PORT}`);
 });

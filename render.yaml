@@ -1,0 +1,57 @@
+services:
+  - type: web
+    name: nomady-warsaw
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    healthCheckPath: /api/health
+    autoDeploy: true
+    disk:
+      name: nomady-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "3000"
+      - key: HOST
+        value: 0.0.0.0
+      - key: DATA_DIR
+        value: /data
+      - key: TRUST_PROXY
+        value: "1"
+      - key: FORCE_HTTPS
+        value: "1"
+      - key: JWT_SECRET
+        generateValue: true
+      # Seeds the 14 sample products, 8 events & 8 journal articles on first boot only (when DB is empty).
+      # Remove ALLOW_SEED_IN_PROD after verifying the initial seed if desired.
+      - key: ALLOW_SEED_IN_PROD
+        value: "1"
+      # Required (min 12 chars) when ALLOW_SEED_IN_PROD=1
+      - key: ADMIN_INITIAL_PASSWORD
+        sync: false
+      # Optional: Stripe Escrow (required in production for online card payments; demo escrow is disabled when NODE_ENV=production)
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_PUBLISHABLE_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      # Optional: Google OAuth & SMTP
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      # Optional: custom domain (if unset, Render automatically uses RENDER_EXTERNAL_URL)
+      - key: SITE_URL
+        sync: false

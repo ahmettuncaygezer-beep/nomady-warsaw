@@ -2,10 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import ort from 'onnxruntime-node';
 import sharp from 'sharp';
+import { DATA_DIR } from './env.mjs';
 
 sharp.cache(false);
 
-const MODEL_PATH = path.resolve(import.meta.dirname, '..', 'data', 'models', 'nsfw_vit_int8.onnx');
+const MODEL_PATH = path.resolve(DATA_DIR, 'models', 'nsfw_vit_int8.onnx');
 const MODEL_SIZE = 224;
 const MAX_INPUT_PIXELS = 25_000_000;
 const MAX_DIMENSION = 10_000;

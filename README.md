@@ -64,6 +64,20 @@ Nomady uses **Stripe Connect Express (Separate Charges & Transfers)** so buyer p
    - `account.updated`
 3. When `STRIPE_SECRET_KEY` is omitted locally (`NODE_ENV !== 'production'`), the platform automatically runs in **Nomady Demo Escrow Mode** with full on-site hold, confirmation, deferred payout, refund, and ledger simulation.
 
+## Cloud Deployment (Real Full-Stack Backend)
+Vercel serves only static files (`dist/`), so Express + `node:sqlite` (`/api/*`) will return `404` on Vercel (`vercel.json` only rewrites SPA client routes so `/marketplace` reloads do not 404). Deploy the real full-stack app (frontend + backend + SQLite on the same origin) with **Render**, **Railway**, or **Docker**:
+
+### Option A: Render (Blueprint — `render.yaml`)
+1. Connect `ahmettuncaygezer-beep/nomady-warsaw` in [Render Dashboard](https://dashboard.render.com/) → **New + → Blueprint**.
+2. Render reads `render.yaml` (Node 24 Docker runtime, persistent 1 GB disk mounted at `/data`, auto-generated `JWT_SECRET`, `ALLOW_SEED_IN_PROD=1`, `/api/health` check).
+3. Enter `ADMIN_INITIAL_PASSWORD` (min 12 chars) and optionally Stripe / Google / SMTP keys.
+4. Once live, all 14 sample products, 8 events, and 8 journal articles are seeded automatically into `/data/nomady.db` on first boot (you can remove `ALLOW_SEED_IN_PROD` afterward).
+
+### Option B: Railway (`railway.json`)
+1. Connect the GitHub repo in [Railway](https://railway.com/) → **New Project → Deploy from GitHub repo** (auto-uses `Dockerfile` + `railway.json`).
+2. Add a persistent **Volume** mounted at `/data`.
+3. Set env vars: `NODE_ENV=production`, `PORT=3000`, `HOST=0.0.0.0`, `DATA_DIR=/data`, `TRUST_PROXY=1`, `FORCE_HTTPS=1`, `JWT_SECRET` (32+ random chars), `ALLOW_SEED_IN_PROD=1`, and `ADMIN_INITIAL_PASSWORD` (12+ chars). Railway automatically provides `RAILWAY_PUBLIC_DOMAIN`.
+
 ## Deploying to `thenomady.com` (PM2)
 ```bash
 npm ci

@@ -4,7 +4,9 @@ import path from 'node:path';
 
 const SITE_ROOT = path.resolve(import.meta.dirname, '..');
 const ENV_PATH = path.join(SITE_ROOT, '.env');
-const DATA_DIR = path.join(SITE_ROOT, 'data');
+export const DATA_DIR = path.resolve(
+  String(process.env.DATA_DIR || '').trim() || path.join(SITE_ROOT, 'data')
+);
 const DEV_SECRET_FILE = path.join(DATA_DIR, '.dev_jwt_secret');
 
 if (fs.existsSync(ENV_PATH) && typeof process.loadEnvFile === 'function') {
@@ -57,8 +59,14 @@ function normalizeOrigin(raw) {
   }
 }
 
+const rawSiteUrl =
+  String(process.env.SITE_URL || '').trim() ||
+  String(process.env.RENDER_EXTERNAL_URL || '').trim() ||
+  (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${String(process.env.RAILWAY_PUBLIC_DOMAIN).trim()}` : '');
+export const RESOLVED_SITE_URL = rawSiteUrl.replace(/\/+$/, '');
+
 const originSet = new Set();
-const siteOrigin = normalizeOrigin(process.env.SITE_URL);
+const siteOrigin = normalizeOrigin(RESOLVED_SITE_URL);
 if (siteOrigin) originSet.add(siteOrigin);
 
 for (const item of String(process.env.ALLOWED_ORIGINS || '').split(',')) {

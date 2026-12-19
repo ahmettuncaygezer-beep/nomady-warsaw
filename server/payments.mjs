@@ -1,7 +1,7 @@
 import Stripe from 'stripe';
 import crypto from 'node:crypto';
 import { db } from './db.mjs';
-import { ALLOWED_ORIGINS, IS_PROD } from './env.mjs';
+import { ALLOWED_ORIGINS, IS_PROD, RESOLVED_SITE_URL } from './env.mjs';
 
 let cachedStripeKey = '';
 let cachedStripeInstance = null;
@@ -40,8 +40,7 @@ export function toGrosze(pln) {
 export function resolveAppOrigin(originCandidate) {
   const defaultOrigin = (() => {
     try {
-      const siteUrl = String(process.env.SITE_URL || '').trim();
-      if (siteUrl) return new URL(siteUrl).origin;
+      if (RESOLVED_SITE_URL) return new URL(RESOLVED_SITE_URL).origin;
     } catch {
       // ignore invalid SITE_URL
     }

@@ -6,7 +6,10 @@ import { pipeline } from 'node:stream/promises';
 const MODEL_URL =
   process.env.NSFW_MODEL_URL ||
   'https://huggingface.co/onnx-community/nsfw_image_detection-ONNX/resolve/main/onnx/model_quantized.onnx';
-const MODEL_DIR = path.resolve(import.meta.dirname, '..', 'data', 'models');
+const DATA_DIR = path.resolve(
+  String(process.env.DATA_DIR || '').trim() || path.resolve(import.meta.dirname, '..', 'data')
+);
+const MODEL_DIR = path.resolve(DATA_DIR, 'models');
 const MODEL_PATH = path.join(MODEL_DIR, 'nsfw_vit_int8.onnx');
 const MIN_EXPECTED_BYTES = 50 * 1024 * 1024;
 
