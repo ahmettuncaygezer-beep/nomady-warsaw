@@ -11,10 +11,20 @@ npm start
 # Open http://localhost:3000
 ```
 
+## Sample Data (Auto-Seeding)
+- The full sample catalog (14 products, 8 events, 8 Warsaw Journal articles, reviews, polls, and sample users) lives in `server/seed.mjs`, with all optimized photos already committed in `public/media/`.
+- In local/dev mode (`NODE_ENV !== 'production'`), `server/index.mjs` automatically seeds an empty SQLite database on first `npm start` (or run `npm run seed` manually).
+- In production (`NODE_ENV=production`), auto-seeding is disabled by default for safety. To populate the sample catalog on a fresh production database, set:
+  ```env
+  ALLOW_SEED_IN_PROD=1
+  ADMIN_INITIAL_PASSWORD=your-strong-password-12-plus-chars
+  ```
+  (Remove `ALLOW_SEED_IN_PROD` after the first boot.)
+
 ## Media Pipeline (Non-Destructive)
-- All raw source photography lives untouched inside `../source_media/` (`scenes/`, `products/`, `events/`, `journal/`).
-- Processed web media & the 6 scroll-triggered looping H.264 MP4 chapters (`ch1-hero-warsaw.mp4` .. `ch6-journal-circular.mp4`) are output to `site/public/media/`.
-- To re-render videos or images after updating files in `source_media/`, run:
+- All raw source photography lives inside `source_media/` (`scenes/`, `products/`, `events/`, `journal/`) and is included in this repository.
+- Processed web media is output to `public/media/`.
+- To re-render images after updating files in `source_media/`, run:
   ```bash
   npm run media
   ```

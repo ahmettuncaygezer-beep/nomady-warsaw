@@ -2,9 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
 
-const rootDir = path.resolve(import.meta.dirname, '..', '..');
-const sourceDir = path.resolve(rootDir, 'source_media');
-const outDir = path.resolve(rootDir, 'site', 'public', 'media');
+const siteDir = path.resolve(import.meta.dirname, '..');
+const repoSourceDir = path.resolve(siteDir, 'source_media');
+const parentSourceDir = path.resolve(siteDir, '..', 'source_media');
+const sourceDir = fs.existsSync(repoSourceDir) ? repoSourceDir : parentSourceDir;
+const outDir = path.resolve(siteDir, 'public', 'media');
 
 const videosOut = path.join(outDir, 'videos');
 const scenesOut = path.join(outDir, 'scenes');
