@@ -25,7 +25,7 @@ interface Poll {
 
 export const EventsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const { lang, currency, siteSettings, districts, openAuthThen, notify, t } = useApp();
+  const { lang, currency, siteSettings, districts, openAuthThen, openVerifiedThen, notify, t } = useApp();
   const [events, setEvents] = useState<NomadyEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [category, setCategory] = useState('all');
@@ -51,6 +51,7 @@ export const EventsPage: React.FC = () => {
   const [capacity, setCapacity] = useState('45');
   const [coverImage, setCoverImage] = useState('/media/events/ev_01.jpg');
   const [uploadingCover, setUploadingCover] = useState(false);
+  const [submittingHost, setSubmittingHost] = useState(false);
 
   const eurRate = siteSettings?.eur_rate || 4.3;
 
@@ -201,14 +202,20 @@ export const EventsPage: React.FC = () => {
 
   const handleHostSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    openAuthThen(async () => {
+    const startMs = new Date(startAt).getTime();
+    let computedEnd = endAt.trim();
+    if (!computedEnd && Number.isFinite(startMs)) {
+      const endDt = new Date(startMs + 3 * 3600000);
+      const pad = (n: number) => String(n).padStart(2, '0');
+      computedEnd = `${endDt.getFullYear()}-${pad(endDt.getMonth() + 1)}-${pad(endDt.getDate())}T${pad(endDt.getHours())}:${pad(endDt.getMinutes())}`;
+    }
+    if (!computedEnd || new Date(computedEnd).getTime() <= startMs) {
+      notify(lang === 'pl' ? 'Godzina zakończenia musi być późniejsza niż rozpoczęcia.' : 'End date/time must be after start date/time.', 'err');
+      return;
+    }
+    openVerifiedThen(async () => {
+      setSubmittingHost(true);
       try {
-        const startMs = new Date(startAt).getTime();
-        const computedEnd =
-          endAt.trim() ||
-          (Number.isFinite(startMs)
-            ? new Date(startMs + 3 * 3600000).toISOString().slice(0, 16)
-            : startAt);
         await api('/api/events', {
           method: 'POST',
           body: JSON.stringify({
@@ -241,6 +248,8 @@ export const EventsPage: React.FC = () => {
         loadEvents();
       } catch (err) {
         notify((err as Error).message, 'err');
+      } finally {
+        setSubmittingHost(false);
       }
     });
   };
@@ -253,15 +262,15 @@ export const EventsPage: React.FC = () => {
             <span className="text-xs font-bold uppercase tracking-[0.18em] text-nomad-green">
               {lang === 'pl' ? 'Warszawa · Spotkania' : 'Warsaw Gatherings'}
             </span>
-            <h1 className="font-display text-2xl sm:text-5xl font-extrabold tracking-tight mt-1">{t.events.title}</h1>
+            <h1 className="font-display text-xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight mt-1 leading-tight">{t.events.title}</h1>
             <p className="text-xs sm:text-base text-ink-secondary mt-1">{t.events.subtitle}</p>
           </div>
           <button
             type="button"
-            onClick={() => openAuthThen(() => setHostOpen(true))}
-            className="inline-flex items-center gap-2 px-5 py-3 rounded-full bg-ink-primary text-white text-xs font-bold hover:bg-cinema-elevated self-start"
+            onClick={() => openVerifiedThen(() => setHostOpen(true))}
+            className="inline-flex items-center gap-2 px-5 h-10 rounded-full bg-nomad-green hover:bg-nomad-greenDark text-white text-xs font-bold shadow-sm transition self-start whitespace-nowrap shrink-0"
           >
-            <PlusCircle className="w-4 h-4" />
+            <PlusCircle className="w-4 h-4 shrink-0" />
             {t.events.hostEvent}
           </button>
         </div>
@@ -269,14 +278,14 @@ export const EventsPage: React.FC = () => {
         {/* Upcoming / Past Tabs + Search + Category & District Filter Pills */}
         <div className="space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <div className="inline-flex items-center bg-white border border-surface-border rounded-full p-1 self-start">
+            <div className="inline-flex items-center bg-white border border-surface-border rounded-full p-1 h-10 self-start">
               {(['upcoming', 'past'] as const).map((tabKey) => (
                 <button
                   key={tabKey}
                   type="button"
                   onClick={() => setWhen(tabKey)}
-                  className={`px-4 py-1.5 rounded-full text-xs font-bold transition ${
-                    when === tabKey ? 'bg-ink-primary text-white' : 'text-ink-secondary hover:text-ink-primary'
+                  className={`h-8 px-4 rounded-full text-xs font-bold inline-flex items-center justify-center whitespace-nowrap transition ${
+                    when === tabKey ? 'bg-nomad-green text-white shadow-sm' : 'text-ink-secondary hover:text-nomad-greenDark'
                   }`}
                 >
                   {tabKey === 'upcoming'
@@ -286,14 +295,14 @@ export const EventsPage: React.FC = () => {
               ))}
             </div>
 
-            <div className="flex items-center gap-2 w-full sm:w-auto">
-              <div className="flex-1 sm:w-64 flex items-center gap-2 px-3.5 py-2 rounded-full border border-surface-border bg-white">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
+              <div className="flex-1 sm:w-64 h-10 flex items-center gap-2 px-3.5 rounded-full border border-surface-border bg-white">
                 <Search className="w-3.5 h-3.5 text-ink-muted shrink-0" />
                 <input
                   type="text"
                   value={q}
                   onChange={(e) => setQ(e.target.value)}
-                  placeholder={lang === 'pl' ? 'Szukaj wydarzenia, miejsca...' : 'Search event, venue, vibe...'}
+                  placeholder={lang === 'pl' ? 'Szukaj wydarzenia...' : 'Search event, venue, vibe...'}
                   className="w-full bg-transparent text-xs focus:outline-none"
                 />
                 {q && (
@@ -303,14 +312,14 @@ export const EventsPage: React.FC = () => {
                 )}
               </div>
 
-              <div className="w-40 sm:w-48 shrink-0">
+              <div className="w-full sm:w-52 shrink-0">
                 <CustomSelect
                   value={districtFilter}
                   onChange={setDistrictFilter}
                   align="right"
                   minMenuWidth={240}
                   searchPlaceholder={lang === 'pl' ? 'Szukaj dzielnicy...' : 'Search district...'}
-                  triggerClassName="w-full px-4 py-2 rounded-full text-xs font-bold border border-surface-border bg-white text-ink-primary"
+                  triggerClassName="w-full h-10 px-4 rounded-full text-xs font-bold border border-surface-border bg-white text-ink-primary"
                   options={[
                     { value: 'all', label: t.home.allDistricts },
                     ...districts.map((d) => ({
@@ -331,7 +340,7 @@ export const EventsPage: React.FC = () => {
                 type="button"
                 onClick={() => setCategory(cat)}
                 className={`px-3.5 sm:px-4 py-2 rounded-full text-xs font-bold border shrink-0 transition ${
-                  category === cat ? 'bg-ink-primary text-white border-ink-primary' : 'bg-white border-surface-border'
+                  category === cat ? 'bg-nomad-green text-white border-nomad-green shadow-sm' : 'bg-white border-surface-border text-ink-secondary hover:border-nomad-green/40 hover:text-nomad-greenDark'
                 }`}
               >
                 {cat === 'all' ? t.home.modeAll : translateEventCategory(cat, lang)}
@@ -344,9 +353,9 @@ export const EventsPage: React.FC = () => {
         {polls.map((poll) => {
           const totalVotes = poll.options.reduce((a, o) => a + o.votes, 0) || 1;
           return (
-            <div key={poll.id} className="p-6 rounded-3xl bg-cinema-bg text-white space-y-4">
-              <div className="text-xs font-extrabold uppercase tracking-wider text-nomad-amber">{t.events.pollTitle}</div>
-              <h2 className="font-display text-xl font-bold">{pickLang(poll.question_en, poll.question_pl, lang)}</h2>
+            <div key={poll.id} className="p-6 rounded-3xl bg-nomad-greenSoft border border-nomad-green/25 text-ink-primary shadow-sm space-y-4">
+              <div className="text-xs font-extrabold uppercase tracking-wider text-nomad-green">{t.events.pollTitle}</div>
+              <h2 className="font-display text-xl font-bold text-nomad-greenDark">{pickLang(poll.question_en, poll.question_pl, lang)}</h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {poll.options.map((opt) => {
                   const pct = Math.round((opt.votes / totalVotes) * 100);
@@ -356,15 +365,15 @@ export const EventsPage: React.FC = () => {
                       type="button"
                       disabled={poll.user_voted}
                       onClick={() => handlePollVote(poll.id, opt.id)}
-                      className="relative overflow-hidden text-left p-3.5 rounded-2xl border border-white/15 bg-white/5 hover:bg-white/10 transition disabled:cursor-default"
+                      className="relative overflow-hidden text-left p-3.5 rounded-2xl border border-nomad-green/20 bg-white/90 hover:bg-white hover:border-nomad-green/50 shadow-[0_1px_2px_rgba(22,82,59,0.04)] transition disabled:cursor-default"
                     >
                       <div
-                        className="absolute inset-y-0 left-0 bg-nomad-green/35 transition-all"
+                        className="absolute inset-y-0 left-0 bg-nomad-green/20 transition-all"
                         style={{ width: `${pct}%` }}
                       />
                       <div className="relative flex items-center justify-between gap-2 text-xs font-bold">
-                        <span className="min-w-0 truncate">{pickLang(opt.label_en, opt.label_pl, lang)}</span>
-                        <span className="whitespace-nowrap shrink-0 tabular-nums">{pct}% ({opt.votes})</span>
+                        <span className="min-w-0 leading-snug text-ink-primary">{pickLang(opt.label_en, opt.label_pl, lang)}</span>
+                        <span className="whitespace-nowrap shrink-0 tabular-nums text-nomad-greenDark">{pct}% ({opt.votes})</span>
                       </div>
                     </button>
                   );
@@ -403,7 +412,7 @@ export const EventsPage: React.FC = () => {
                 setQ('');
                 setWhen('upcoming');
               }}
-              className="px-5 py-2.5 rounded-full bg-ink-primary text-white text-xs font-bold"
+              className="px-5 py-2.5 rounded-full bg-nomad-green hover:bg-nomad-greenDark text-white text-xs font-bold transition"
             >
               {t.market.clearFilters}
             </button>
@@ -419,7 +428,7 @@ export const EventsPage: React.FC = () => {
             >
               <Link to={`/events/${ev.id}`} className="relative aspect-[16/10] overflow-hidden block">
                 <img src={ev.cover_image} alt={ev.title_en} className="w-full h-full object-cover" />
-                <span className="absolute top-3 left-3 px-3 py-1 rounded-full bg-cinema-bg/85 text-white text-xs font-bold">
+                <span className="absolute top-3 left-3 px-3 py-1 rounded-full bg-nomad-greenDark/85 backdrop-blur-sm text-white text-xs font-bold">
                   {translateEventCategory(ev.category, lang)}
                 </span>
                 <span className="absolute top-3 right-3 px-3 py-1 rounded-full bg-white/95 text-ink-primary text-xs font-bold">
@@ -439,14 +448,14 @@ export const EventsPage: React.FC = () => {
                       minute: '2-digit',
                     })}
                   </div>
-                  <Link to={`/events/${ev.id}`} className="block font-display font-bold text-lg leading-snug hover:text-nomad-green">
+                  <Link to={`/events/${ev.id}`} className="font-display font-bold text-lg leading-snug line-clamp-2 min-h-[3.1rem] hover:text-nomad-green">
                     {pickLang(ev.title_en, ev.title_pl, lang)}
                   </Link>
-                  <p className="text-xs text-ink-secondary line-clamp-2">
+                  <p className="text-xs text-ink-secondary line-clamp-2 min-h-[2rem]">
                     {pickLang(ev.description_en, ev.description_pl, lang)}
                   </p>
-                  <div className="text-xs text-ink-muted flex items-center gap-1">
-                    <MapPin className="w-3.5 h-3.5" /> {ev.venue} · {ev.district}
+                  <div className="text-xs text-ink-muted flex items-center gap-1 min-w-0">
+                    <MapPin className="w-3.5 h-3.5 shrink-0" /> <span className="truncate">{ev.venue} · {ev.district}</span>
                   </div>
                 </div>
 
@@ -455,7 +464,7 @@ export const EventsPage: React.FC = () => {
                     type="button"
                     onClick={() => handleUpvote(ev.id)}
                     className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-bold border ${
-                      ev.voted ? 'bg-ink-primary text-white border-ink-primary' : 'bg-surface-bg border-surface-border'
+                      ev.voted ? 'bg-nomad-greenSoft text-nomad-greenDark border-nomad-green' : 'bg-surface-bg border-surface-border hover:border-nomad-green/40'
                     }`}
                   >
                     <ThumbsUp className="w-3.5 h-3.5" /> {ev.upvotes_count}
@@ -469,7 +478,7 @@ export const EventsPage: React.FC = () => {
                       type="button"
                       disabled={evPast}
                       onClick={() => handleRsvp(ev.id)}
-                      className={`px-4 py-2 rounded-full text-xs font-bold transition disabled:opacity-55 ${
+                      className={`px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap transition disabled:opacity-55 ${
                         evPast
                           ? 'bg-surface-muted text-ink-muted cursor-not-allowed'
                           : ev.user_rsvp
@@ -611,9 +620,9 @@ export const EventsPage: React.FC = () => {
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <label className="space-y-1 block">
-                  <span className="text-[11px] font-bold text-ink-secondary block">
+              <div className="grid grid-cols-2 gap-3 items-end">
+                <label className="flex flex-col justify-between h-full gap-1">
+                  <span className="text-[11px] font-bold text-ink-secondary leading-tight block">
                     {lang === 'pl' ? 'Limit miejsc' : 'Max Capacity'}
                   </span>
                   <input
@@ -622,11 +631,11 @@ export const EventsPage: React.FC = () => {
                     value={capacity}
                     onChange={(e) => setCapacity(e.target.value)}
                     placeholder={lang === 'pl' ? 'Limit miejsc' : 'Capacity'}
-                    className="w-full px-3 py-2.5 rounded-xl border border-surface-border text-sm"
+                    className="w-full h-[42px] px-3 rounded-xl border border-surface-border text-sm"
                   />
                 </label>
-                <label className="space-y-1 block">
-                  <span className="text-[11px] font-bold text-ink-secondary block">
+                <label className="flex flex-col justify-between h-full gap-1">
+                  <span className="text-[11px] font-bold text-ink-secondary leading-tight block">
                     {lang === 'pl' ? 'Cena wstępu (PLN · 0 = darmo)' : 'Ticket Price (PLN · 0 = Free)'}
                   </span>
                   <input
@@ -635,7 +644,7 @@ export const EventsPage: React.FC = () => {
                     step={5}
                     value={pricePln}
                     onChange={(e) => setPricePln(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl border border-surface-border text-sm"
+                    className="w-full h-[42px] px-3 rounded-xl border border-surface-border text-sm"
                   />
                 </label>
               </div>
@@ -659,8 +668,8 @@ export const EventsPage: React.FC = () => {
                   className="hidden"
                 />
               </label>
-              <button type="submit" disabled={uploadingCover} className="w-full py-3 rounded-2xl bg-nomad-green text-white font-bold text-sm disabled:opacity-50">
-                {lang === 'pl' ? 'Opublikuj wydarzenie' : 'Publish Event'}
+              <button type="submit" disabled={uploadingCover || submittingHost} className="w-full py-3 rounded-2xl bg-nomad-green text-white font-bold text-sm disabled:opacity-50">
+                {submittingHost ? '...' : lang === 'pl' ? 'Opublikuj wydarzenie' : 'Publish Event'}
               </button>
             </form>
           </div>,

@@ -1,6 +1,6 @@
 import express from 'express';
 import { db } from '../db.mjs';
-import { optionalAuth, requireAuth } from '../auth.mjs';
+import { optionalAuth, requireAuth, requireVerified } from '../auth.mjs';
 import { clipText } from '../security.mjs';
 import { enforceTextSafety } from '../moderation.mjs';
 
@@ -43,16 +43,28 @@ router.get('/', optionalAuth, (req, res) => {
   res.json({ reviews: rows });
 });
 
-router.post('/', requireAuth, (req, res) => {
+router.post('/', requireVerified, (req, res) => {
   try {
     const b = req.body || {};
     const targetType = ['listing', 'event', 'seller'].includes(b.target_type) ? b.target_type : 'listing';
     const targetId = Number(b.target_id);
-    const rating = Math.min(5, Math.max(1, Number(b.rating) || 5));
-    const accuracy = Math.min(5, Math.max(1, Number(b.accuracy_rating) || rating));
-    const communication = Math.min(5, Math.max(1, Number(b.communication_rating) || rating));
-    const handover = Math.min(5, Math.max(1, Number(b.handover_rating) || rating));
-    const value = Math.min(5, Math.max(1, Number(b.value_rating) || rating));
+    const parseRating = (raw, fallback) => {
+      if (raw === undefined || raw === null || raw === '') return fallback;
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 1 || n > 5) return null;
+      return n;
+    };
+    const rating = parseRating(b.rating, null);
+    if (rating === null) {
+      return res.status(400).json({ error: 'Overall rating must be an integer between 1 and 5.' });
+    }
+    const accuracy = parseRating(b.accuracy_rating, rating);
+    const communication = parseRating(b.communication_rating, rating);
+    const handover = parseRating(b.handover_rating, rating);
+    const value = parseRating(b.value_rating, rating);
+    if ([accuracy, communication, handover, value].some((v) => v === null)) {
+      return res.status(400).json({ error: 'Category ratings must be integers between 1 and 5.' });
+    }
     const comment = clipText(b.comment || '', 1500);
 
     if (!Number.isInteger(targetId) || targetId <= 0 || !comment) {
@@ -65,12 +77,14 @@ router.post('/', requireAuth, (req, res) => {
 
     let sellerId = null;
     if (targetType === 'listing') {
-      const l = db.prepare('SELECT seller_id FROM listings WHERE id = ?').get(targetId);
-      if (!l) return res.status(404).json({ error: 'Listing not found.' });
+      const l = db.prepare("SELECT seller_id, status FROM listings WHERE id = ?").get(targetId);
+      if (!l || l.status === 'paused' || l.status === 'removed') {
+        return res.status(404).json({ error: 'Listing not found.' });
+      }
       sellerId = l.seller_id;
     } else if (targetType === 'event') {
-      const e = db.prepare('SELECT organizer_id FROM events WHERE id = ?').get(targetId);
-      if (!e) return res.status(404).json({ error: 'Event not found.' });
+      const e = db.prepare("SELECT organizer_id, status FROM events WHERE id = ?").get(targetId);
+      if (!e || e.status !== 'active') return res.status(404).json({ error: 'Event not found.' });
       sellerId = e.organizer_id;
     } else if (targetType === 'seller') {
       const u = db.prepare("SELECT id FROM users WHERE id = ? AND status = 'active'").get(targetId);
@@ -80,6 +94,36 @@ router.post('/', requireAuth, (req, res) => {
 
     if (sellerId && sellerId === req.user.id) {
       return res.status(400).json({ error: 'You cannot review your own listing, event, or profile.' });
+    }
+
+    // EU Omnibus / lawyerTerms.ts: reviews restricted to verified completed/confirmed transactions or event RSVPs
+    if (targetType === 'listing') {
+      const hasOrder = db
+        .prepare("SELECT 1 FROM orders WHERE buyer_id = ? AND listing_id = ? AND status IN ('confirmed', 'active', 'completed') LIMIT 1")
+        .get(req.user.id, targetId);
+      if (!hasOrder) {
+        return res.status(403).json({
+          error: 'Only verified buyers or renters with a confirmed/completed order can leave a review for this listing.',
+        });
+      }
+    } else if (targetType === 'seller') {
+      const hasOrder = db
+        .prepare("SELECT 1 FROM orders WHERE buyer_id = ? AND seller_id = ? AND status IN ('confirmed', 'active', 'completed') LIMIT 1")
+        .get(req.user.id, targetId);
+      if (!hasOrder) {
+        return res.status(403).json({
+          error: 'Only verified buyers or renters who transacted with this seller can leave a review.',
+        });
+      }
+    } else if (targetType === 'event') {
+      const hasRsvp = db
+        .prepare('SELECT 1 FROM event_rsvps WHERE user_id = ? AND event_id = ? LIMIT 1')
+        .get(req.user.id, targetId);
+      if (!hasRsvp) {
+        return res.status(403).json({
+          error: 'Only attendees who reserved a spot (RSVP) can review this event.',
+        });
+      }
     }
 
     const dup = db
@@ -121,31 +165,55 @@ pollsRouter.get('/polls', optionalAuth, (req, res) => {
   }
 
   res.json({
-    polls: rows.map((p) => ({
-      ...p,
-      options: JSON.parse(p.options_json || '[]'),
-      user_voted: userVotes[p.id] !== undefined,
-    })),
+    polls: rows.map((p) => {
+      let options = [];
+      try { options = JSON.parse(p.options_json || '[]'); } catch { options = []; }
+      return {
+        ...p,
+        options,
+        user_voted: userVotes[p.id] !== undefined,
+      };
+    }),
   });
 });
 
 pollsRouter.post('/votes', requireAuth, (req, res) => {
+  let txOpen = false;
   try {
     const { target_type, target_id, option_id } = req.body || {};
     const tid = Number(target_id);
-    if (!target_type || !tid) return res.status(400).json({ error: 'target_type and target_id required.' });
+    if (!target_type || !Number.isInteger(tid) || tid <= 0) {
+      return res.status(400).json({ error: 'target_type and target_id required.' });
+    }
 
     if (target_type === 'poll') {
-      const poll = db.prepare('SELECT * FROM polls WHERE id = ?').get(tid);
-      if (!poll) return res.status(404).json({ error: 'Poll not found.' });
+      db.exec('BEGIN IMMEDIATE;');
+      txOpen = true;
+      const poll = db.prepare('SELECT * FROM polls WHERE id = ? AND active = 1').get(tid);
+      if (!poll) {
+        db.exec('ROLLBACK;');
+        txOpen = false;
+        return res.status(404).json({ error: 'Poll not found or closed.' });
+      }
       const existingVote = db.prepare("SELECT 1 FROM votes WHERE user_id = ? AND target_type = 'poll' AND target_id = ?").get(req.user.id, tid);
-      if (existingVote) return res.status(409).json({ error: 'You already voted in this poll.' });
-      const opts = JSON.parse(poll.options_json);
+      if (existingVote) {
+        db.exec('ROLLBACK;');
+        txOpen = false;
+        return res.status(409).json({ error: 'You already voted in this poll.' });
+      }
+      let opts = [];
+      try { opts = JSON.parse(poll.options_json || '[]'); } catch { opts = []; }
       const found = opts.find((o) => o.id === option_id);
-      if (!found) return res.status(400).json({ error: 'Invalid poll option.' });
-      found.votes += 1;
+      if (!found) {
+        db.exec('ROLLBACK;');
+        txOpen = false;
+        return res.status(400).json({ error: 'Invalid poll option.' });
+      }
+      found.votes = Number(found.votes || 0) + 1;
       db.prepare('UPDATE polls SET options_json = ? WHERE id = ?').run(JSON.stringify(opts), tid);
       db.prepare("INSERT INTO votes (user_id, target_type, target_id, value) VALUES (?, 'poll', ?, 1)").run(req.user.id, tid);
+      db.exec('COMMIT;');
+      txOpen = false;
       return res.json({ poll: { ...poll, options: opts, user_voted: true } });
     }
 
@@ -153,7 +221,11 @@ pollsRouter.post('/votes', requireAuth, (req, res) => {
       return res.status(400).json({ error: 'Unsupported vote target.' });
     }
     const targetTable = target_type === 'review' ? 'reviews' : target_type === 'event' ? 'events' : 'articles';
+    db.exec('BEGIN IMMEDIATE;');
+    txOpen = true;
     if (!db.prepare(`SELECT 1 FROM ${targetTable} WHERE id = ?`).get(tid)) {
+      db.exec('ROLLBACK;');
+      txOpen = false;
       return res.status(404).json({ error: 'Vote target not found.' });
     }
 
@@ -168,21 +240,32 @@ pollsRouter.post('/votes', requireAuth, (req, res) => {
     if (target_type === 'review') {
       db.prepare('UPDATE reviews SET helpful_count = MAX(0, helpful_count + ?) WHERE id = ?').run(delta, tid);
       const row = db.prepare('SELECT helpful_count FROM reviews WHERE id = ?').get(tid);
+      db.exec('COMMIT;');
+      txOpen = false;
       return res.json({ voted: !exists, count: row?.helpful_count || 0 });
     }
     if (target_type === 'event') {
       db.prepare('UPDATE events SET upvotes_count = MAX(0, upvotes_count + ?) WHERE id = ?').run(delta, tid);
       const row = db.prepare('SELECT upvotes_count FROM events WHERE id = ?').get(tid);
+      db.exec('COMMIT;');
+      txOpen = false;
       return res.json({ voted: !exists, count: row?.upvotes_count || 0 });
     }
     if (target_type === 'article') {
       db.prepare('UPDATE articles SET upvotes_count = MAX(0, upvotes_count + ?) WHERE id = ?').run(delta, tid);
       const row = db.prepare('SELECT upvotes_count FROM articles WHERE id = ?').get(tid);
+      db.exec('COMMIT;');
+      txOpen = false;
       return res.json({ voted: !exists, count: row?.upvotes_count || 0 });
     }
 
+    db.exec('ROLLBACK;');
+    txOpen = false;
     res.status(400).json({ error: 'Unsupported vote target.' });
   } catch (err) {
+    if (txOpen) {
+      try { db.exec('ROLLBACK;'); } catch { /* ignore */ }
+    }
     res.status(500).json({ error: err.message });
   }
 });

@@ -307,7 +307,7 @@ export const AdminListingsPage: React.FC = () => {
             className="w-full pl-8 pr-3 py-2 rounded-lg border border-slate-200 text-xs focus:outline-none focus:border-slate-400"
           />
         </div>
-        <div className="w-36">
+        <div className="w-44">
           <CustomSelect
             value={statusFilter}
             searchable={false}
@@ -322,7 +322,7 @@ export const AdminListingsPage: React.FC = () => {
             onChange={(v) => { setStatusFilter(v); setPage(1); }}
           />
         </div>
-        <div className="w-32">
+        <div className="w-40">
           <CustomSelect
             value={modeFilter}
             searchable={false}
@@ -337,7 +337,7 @@ export const AdminListingsPage: React.FC = () => {
             onChange={(v) => { setModeFilter(v); setPage(1); }}
           />
         </div>
-        <div className="w-40">
+        <div className="w-48">
           <CustomSelect
             value={categoryFilter}
             searchable={false}
@@ -350,7 +350,7 @@ export const AdminListingsPage: React.FC = () => {
             onChange={(v) => { setCategoryFilter(v); setPage(1); }}
           />
         </div>
-        <div className="w-40">
+        <div className="w-48">
           <CustomSelect
             value={districtFilter}
             minMenuWidth={170}
@@ -541,29 +541,29 @@ export const AdminListingsPage: React.FC = () => {
         }
       >
         <form id="admin-listing-form" onSubmit={handleSaveListing} className="space-y-4 text-xs">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Tytuł (EN) *' : 'Title (EN) *'}</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Tytuł (EN) *' : 'Title (EN) *'}</span>
               <input
                 required
                 value={form.title_en}
                 onChange={(e) => setForm({ ...form, title_en: e.target.value })}
-                className="w-full px-3 py-2 rounded-lg border border-slate-200"
+                className="w-full h-[34px] px-3 rounded-lg border border-slate-200"
               />
             </label>
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Tytuł (PL)' : 'Title (PL)'}</span>
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Tytuł (PL)' : 'Title (PL)'}</span>
               <input
                 value={form.title_pl}
                 onChange={(e) => setForm({ ...form, title_pl: e.target.value })}
-                className="w-full px-3 py-2 rounded-lg border border-slate-200"
+                className="w-full h-[34px] px-3 rounded-lg border border-slate-200"
               />
             </label>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Opis (EN) *' : 'Description (EN) *'}</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Opis (EN) *' : 'Description (EN) *'}</span>
               <textarea
                 required
                 rows={3}
@@ -572,8 +572,8 @@ export const AdminListingsPage: React.FC = () => {
                 className="w-full px-3 py-2 rounded-lg border border-slate-200"
               />
             </label>
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Opis (PL)' : 'Description (PL)'}</span>
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Opis (PL)' : 'Description (PL)'}</span>
               <textarea
                 rows={3}
                 value={form.description_pl}
@@ -583,14 +583,14 @@ export const AdminListingsPage: React.FC = () => {
             </label>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="space-y-1">
-              <span className="font-semibold text-slate-700 block">{isPl ? 'Tryb' : 'Mode'}</span>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 items-end">
+            <div className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight block">{isPl ? 'Tryb' : 'Mode'}</span>
               <CustomSelect
                 value={form.mode}
                 searchable={false}
                 minMenuWidth={130}
-                triggerClassName="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold"
+                triggerClassName="w-full h-[34px] px-3 rounded-lg border border-slate-200 bg-white font-semibold"
                 options={['buy', 'rent', 'both'].map((m) => ({
                   value: m,
                   label: translateOrderOrListingStatus(m, lang),
@@ -598,35 +598,35 @@ export const AdminListingsPage: React.FC = () => {
                 onChange={(v) => setForm({ ...form, mode: v as ListingFormState['mode'] })}
               />
             </div>
-            <div className="space-y-1">
-              <span className="font-semibold text-slate-700 block">{isPl ? 'Kategoria' : 'Category'}</span>
+            <div className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight block">{isPl ? 'Kategoria' : 'Category'}</span>
               <CustomSelect
                 value={form.category}
                 searchable={false}
                 minMenuWidth={160}
-                triggerClassName="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold"
+                triggerClassName="w-full h-[34px] px-3 rounded-lg border border-slate-200 bg-white font-semibold"
                 options={categories.map((c) => ({ value: c, label: translateCategory(c, lang) }))}
                 onChange={(v) => setForm({ ...form, category: v })}
               />
             </div>
-            <div className="space-y-1">
-              <span className="font-semibold text-slate-700 block">{isPl ? 'Stan' : 'Condition'}</span>
+            <div className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight block">{isPl ? 'Stan' : 'Condition'}</span>
               <CustomSelect
                 value={form.condition}
                 searchable={false}
                 minMenuWidth={140}
-                triggerClassName="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold"
+                triggerClassName="w-full h-[34px] px-3 rounded-lg border border-slate-200 bg-white font-semibold"
                 options={conditions.map((c) => ({ value: c, label: translateCondition(c, lang) }))}
                 onChange={(v) => setForm({ ...form, condition: v })}
               />
             </div>
-            <div className="space-y-1">
-              <span className="font-semibold text-slate-700 block">Status</span>
+            <div className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight block">Status</span>
               <CustomSelect
                 value={form.status}
                 searchable={false}
                 minMenuWidth={130}
-                triggerClassName="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold"
+                triggerClassName="w-full h-[34px] px-3 rounded-lg border border-slate-200 bg-white font-semibold"
                 options={['active', 'paused', 'sold'].map((s) => ({
                   value: s,
                   label: translateOrderOrListingStatus(s, lang),
@@ -636,78 +636,78 @@ export const AdminListingsPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Cena zakupu (PLN)' : 'Sale Price (PLN)'}</span>
-              <input type="number" min={0} value={form.price_pln} onChange={(e) => setForm({ ...form, price_pln: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 items-end">
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Cena zakupu (PLN)' : 'Sale Price (PLN)'}</span>
+              <input type="number" min={0} value={form.price_pln} onChange={(e) => setForm({ ...form, price_pln: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Cena sklepowa (PLN)' : 'Retail Price (PLN)'}</span>
-              <input type="number" min={0} value={form.retail_price_pln} onChange={(e) => setForm({ ...form, retail_price_pln: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Cena sklepowa (PLN)' : 'Retail Price (PLN)'}</span>
+              <input type="number" min={0} value={form.retail_price_pln} onChange={(e) => setForm({ ...form, retail_price_pln: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Kaucja (PLN)' : 'Deposit (PLN)'}</span>
-              <input type="number" min={0} value={form.deposit_pln} onChange={(e) => setForm({ ...form, deposit_pln: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Kaucja (PLN)' : 'Deposit (PLN)'}</span>
+              <input type="number" min={0} value={form.deposit_pln} onChange={(e) => setForm({ ...form, deposit_pln: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Najem / dzień' : 'Rent / day (PLN)'}</span>
-              <input type="number" min={0} value={form.rent_daily_pln} onChange={(e) => setForm({ ...form, rent_daily_pln: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Najem / dzień' : 'Rent / day (PLN)'}</span>
+              <input type="number" min={0} value={form.rent_daily_pln} onChange={(e) => setForm({ ...form, rent_daily_pln: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Najem / tydzień' : 'Rent / week (PLN)'}</span>
-              <input type="number" min={0} value={form.rent_weekly_pln} onChange={(e) => setForm({ ...form, rent_weekly_pln: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Najem / tydzień' : 'Rent / week (PLN)'}</span>
+              <input type="number" min={0} value={form.rent_weekly_pln} onChange={(e) => setForm({ ...form, rent_weekly_pln: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Najem / miesiąc' : 'Rent / month (PLN)'}</span>
-              <input type="number" min={0} value={form.rent_monthly_pln} onChange={(e) => setForm({ ...form, rent_monthly_pln: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Najem / miesiąc' : 'Rent / month (PLN)'}</span>
+              <input type="number" min={0} value={form.rent_monthly_pln} onChange={(e) => setForm({ ...form, rent_monthly_pln: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <span className="font-semibold text-slate-700 block">{isPl ? 'Dzielnica' : 'District'}</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+            <div className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight block">{isPl ? 'Dzielnica' : 'District'}</span>
               <CustomSelect
                 value={form.district}
-                triggerClassName="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold"
+                triggerClassName="w-full h-[34px] px-3 rounded-lg border border-slate-200 bg-white font-semibold"
                 options={districts.map((d) => ({ value: d.name, label: d.name }))}
                 onChange={(v) => setForm({ ...form, district: v })}
               />
             </div>
-            <div className="space-y-1">
-              <span className="font-semibold text-slate-700 block">{isPl ? 'Punkt odbioru' : 'Handover Hub'}</span>
+            <div className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight block">{isPl ? 'Punkt odbioru' : 'Handover Hub'}</span>
               <CustomSelect
                 value={form.handover_hub}
                 searchable={false}
-                triggerClassName="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold"
+                triggerClassName="w-full h-[34px] px-3 rounded-lg border border-slate-200 bg-white font-semibold"
                 options={hubs.map((h) => ({ value: h.name, label: isPl ? h.name_pl : h.name }))}
                 onChange={(v) => setForm({ ...form, handover_hub: v })}
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Marka' : 'Brand'}</span>
-              <input value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Marka' : 'Brand'}</span>
+              <input value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Wymiary' : 'Dimensions'}</span>
-              <input value={form.dimensions} onChange={(e) => setForm({ ...form, dimensions: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Wymiary' : 'Dimensions'}</span>
+              <input value={form.dimensions} onChange={(e) => setForm({ ...form, dimensions: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Rok zakupu' : 'Purchase Year'}</span>
-              <input value={form.purchase_year} onChange={(e) => setForm({ ...form, purchase_year: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Rok zakupu' : 'Purchase Year'}</span>
+              <input value={form.purchase_year} onChange={(e) => setForm({ ...form, purchase_year: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Tagi (po przecinku)' : 'Tags (comma separated)'}</span>
-              <input value={form.tagsText} onChange={(e) => setForm({ ...form, tagsText: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Tagi (po przecinku)' : 'Tags (comma separated)'}</span>
+              <input value={form.tagsText} onChange={(e) => setForm({ ...form, tagsText: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Uwagi o wadach' : 'Defects / Notes'}</span>
-              <input value={form.defects_note} onChange={(e) => setForm({ ...form, defects_note: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Uwagi o wadach' : 'Defects / Notes'}</span>
+              <input value={form.defects_note} onChange={(e) => setForm({ ...form, defects_note: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
           </div>
 

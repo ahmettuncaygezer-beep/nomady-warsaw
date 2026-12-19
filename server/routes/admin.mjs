@@ -7,6 +7,7 @@ import { IS_PROD } from '../env.mjs';
 import {
   clearAdminAuthCookie,
   clearAuthFailures,
+  getGoogleOAuthConfig,
   getLockRemainingMs,
   hashPassword,
   optionalAdminAuth,
@@ -33,6 +34,13 @@ import {
 } from '../security.mjs';
 import { isSmtpConfigured } from '../mailer.mjs';
 import { isSmsConfigured } from '../sms.mjs';
+import {
+  getPaymentConfig,
+  recordLedgerEvent,
+  refundEscrowOrder,
+  releaseOrderPayoutToSeller,
+  safeRelistBuyListingIfUnused,
+} from '../payments.mjs';
 import { hydrateListing, uploadMiddleware } from './listings.mjs';
 import { recalculateRatings } from './reviews.mjs';
 
@@ -104,6 +112,10 @@ router.use(requireAdminSession);
 
 router.post('/auth/change-password', (req, res) => {
   try {
+    const lockKey = `admin_chgpw:${req.admin.id}`;
+    if (getLockRemainingMs(lockKey) > 0) {
+      return res.status(429).json({ error: 'Too many failed attempts. Please try again later.' });
+    }
     const { currentPassword, newPassword } = req.body || {};
     if (!currentPassword || !newPassword) {
       return res.status(400).json({ error: 'Current password and new password are required.' });
@@ -114,8 +126,10 @@ router.post('/auth/change-password', (req, res) => {
     }
     const row = db.prepare('SELECT * FROM users WHERE id = ?').get(req.admin.id);
     if (!row || !row.password_hash || !verifyPassword(String(currentPassword), row.password_hash)) {
+      recordAuthFailure(lockKey);
       return res.status(401).json({ error: 'Current password is incorrect.' });
     }
+    clearAuthFailures(lockKey);
 
     const nextHash = hashPassword(String(newPassword));
     db.prepare(
@@ -155,6 +169,24 @@ router.get('/overview', (_req, res) => {
   const pendingOrders = db.prepare("SELECT COUNT(*) AS cnt FROM orders WHERE status = 'pending'").get().cnt;
   const disputedOrders = db.prepare("SELECT COUNT(*) AS cnt FROM orders WHERE status = 'disputed'").get().cnt;
   const gmvTotal = db.prepare("SELECT COALESCE(SUM(total_pln), 0) AS total FROM orders WHERE status != 'cancelled'").get().total;
+  const escrowHeldRow = db
+    .prepare(
+      "SELECT COUNT(*) AS cnt, COALESCE(SUM(total_pln), 0) AS total FROM orders WHERE payment_status IN ('held_in_escrow', 'held_awaiting_seller_payout', 'disputed_held')"
+    )
+    .get();
+  const payoutsReleasedPln = db
+    .prepare(
+      "SELECT COALESCE(SUM(CASE WHEN seller_payout_pln > 0 THEN seller_payout_pln ELSE unit_price_pln + delivery_fee_pln END), 0) AS total FROM orders WHERE payout_status = 'released'"
+    )
+    .get().total;
+  const awaitingOnboardingPln = db
+    .prepare(
+      "SELECT COALESCE(SUM(CASE WHEN seller_payout_pln > 0 THEN seller_payout_pln ELSE unit_price_pln + delivery_fee_pln END), 0) AS total FROM orders WHERE payout_status = 'awaiting_seller_onboarding'"
+    )
+    .get().total;
+  const refundedTotalPln = db
+    .prepare("SELECT COALESCE(SUM(refund_amount_pln), 0) AS total FROM orders WHERE payment_status = 'refunded'")
+    .get().total;
 
   const upcomingEvents = db.prepare("SELECT COUNT(*) AS cnt FROM events WHERE status = 'active' AND start_at >= date('now')").get().cnt;
   const totalEvents = db.prepare('SELECT COUNT(*) AS cnt FROM events').get().cnt;
@@ -244,6 +276,11 @@ router.get('/overview', (_req, res) => {
       pendingOrders,
       disputedOrders,
       gmvTotal: Math.round(gmvTotal),
+      escrowHeldPln: Math.round(Number(escrowHeldRow?.total || 0)),
+      escrowHeldCount: Number(escrowHeldRow?.cnt || 0),
+      payoutsReleasedPln: Math.round(Number(payoutsReleasedPln || 0)),
+      awaitingOnboardingPln: Math.round(Number(awaitingOnboardingPln || 0)),
+      refundedTotalPln: Math.round(Number(refundedTotalPln || 0)),
       upcomingEvents,
       totalEvents,
       publishedArticles,
@@ -459,23 +496,39 @@ router.patch('/listings/:id', (req, res) => {
   for (const nf of numFields) {
     if (b[nf] !== undefined) {
       const val = Number(b[nf]);
-      if (Number.isNaN(val) || val < 0) return res.status(400).json({ error: `Invalid ${nf}.` });
+      if (!Number.isFinite(val) || val < 0 || val > 250000) return res.status(400).json({ error: `Invalid ${nf}.` });
       fields.push(`${nf} = ?`);
       params.push(val);
     }
+  }
+  const nextMode = b.mode || existing.mode;
+  const effPrice = b.price_pln !== undefined ? Number(b.price_pln) : Number(existing.price_pln);
+  const effDaily = b.rent_daily_pln !== undefined ? Number(b.rent_daily_pln) : Number(existing.rent_daily_pln);
+  if ((nextMode === 'buy' || nextMode === 'both') && (!Number.isFinite(effPrice) || effPrice < 1)) {
+    return res.status(400).json({ error: 'Sale price must be at least 1 PLN.' });
+  }
+  if ((nextMode === 'rent' || nextMode === 'both') && (!Number.isFinite(effDaily) || effDaily < 1)) {
+    return res.status(400).json({ error: 'Daily rental rate must be at least 1 PLN.' });
   }
 
   if (b.featured !== undefined) { fields.push('featured = ?'); params.push(b.featured ? 1 : 0); }
   if (b.fits_in_metro !== undefined) { fields.push('fits_in_metro = ?'); params.push(b.fits_in_metro ? 1 : 0); }
   if (b.instant_book !== undefined) { fields.push('instant_book = ?'); params.push(b.instant_book ? 1 : 0); }
 
+  let removedImages = [];
   if (Array.isArray(b.images)) {
     if (!b.images.length) return res.status(400).json({ error: 'At least one listing image is required.' });
     if (b.images.some((u) => !isSafeMediaUrl(u))) {
       return res.status(400).json({ error: 'Invalid image URL.' });
     }
+    try {
+      const oldImages = JSON.parse(existing.images_json || '[]');
+      removedImages = oldImages.filter((u) => !b.images.includes(u));
+    } catch {
+      removedImages = [];
+    }
     fields.push('images_json = ?');
-    params.push(JSON.stringify(b.images));
+    params.push(JSON.stringify(b.images.slice(0, 8)));
   }
   if (Array.isArray(b.tags)) {
     const cleanTags = b.tags.slice(0, 12).map((t) => clipText(t, 40)).filter(Boolean);
@@ -486,6 +539,9 @@ router.patch('/listings/:id', (req, res) => {
   if (fields.length) {
     params.push(id);
     db.prepare(`UPDATE listings SET ${fields.join(', ')} WHERE id = ?`).run(...params);
+    if (removedImages.length) {
+      cleanupUnreferencedUploads(removedImages);
+    }
   }
   const updated = db.prepare(`
     SELECT l.*, u.name AS seller_name, u.email AS seller_email, u.avatar_url AS seller_avatar, u.verified AS seller_verified
@@ -518,7 +574,9 @@ router.get('/orders', (_req, res) => {
   const rows = db.prepare(`
     SELECT o.*, l.title_en, l.title_pl, l.district AS listing_district, l.images_json AS listing_images_json,
            buyer.name AS buyer_name, buyer.email AS buyer_email,
-           seller.name AS seller_name, seller.email AS seller_email
+           seller.name AS seller_name, seller.email AS seller_email,
+           seller.stripe_payouts_enabled AS seller_stripe_ready,
+           seller.stripe_account_id AS seller_stripe_account_id
     FROM orders o
     JOIN listings l ON l.id = o.listing_id
     JOIN users buyer ON buyer.id = o.buyer_id
@@ -528,11 +586,88 @@ router.get('/orders', (_req, res) => {
   res.json({ orders: rows });
 });
 
+router.get('/orders/:id/ledger', (req, res) => {
+  const id = Number(req.params.id);
+  const entries = db.prepare('SELECT * FROM escrow_ledger WHERE order_id = ? ORDER BY id ASC').all(id);
+  res.json({ entries });
+});
+
+router.post('/orders/:id/release-payout', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const result = await releaseOrderPayoutToSeller(id, req.admin.id, { forceAdmin: true });
+    const updated = db.prepare(`
+      SELECT o.*, l.title_en, l.title_pl, l.district AS listing_district, l.images_json AS listing_images_json,
+             buyer.name AS buyer_name, buyer.email AS buyer_email,
+             seller.name AS seller_name, seller.email AS seller_email,
+             seller.stripe_payouts_enabled AS seller_stripe_ready,
+             seller.stripe_account_id AS seller_stripe_account_id
+      FROM orders o
+      JOIN listings l ON l.id = o.listing_id
+      JOIN users buyer ON buyer.id = o.buyer_id
+      JOIN users seller ON seller.id = o.seller_id
+      WHERE o.id = ?
+    `).get(id);
+    res.json({ ...result, order: updated });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post('/orders/:id/refund', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const amountPln = req.body?.amount_pln !== undefined ? Number(req.body.amount_pln) : null;
+    const note = clipText(req.body?.note || '', 300);
+    const result = await refundEscrowOrder(id, req.admin.id, {
+      amountPln: Number.isFinite(amountPln) && amountPln > 0 ? amountPln : null,
+      note: note || 'Admin escrow refund executed.',
+    });
+    const updated = db.prepare(`
+      SELECT o.*, l.title_en, l.title_pl, l.district AS listing_district, l.images_json AS listing_images_json,
+             buyer.name AS buyer_name, buyer.email AS buyer_email,
+             seller.name AS seller_name, seller.email AS seller_email,
+             seller.stripe_payouts_enabled AS seller_stripe_ready,
+             seller.stripe_account_id AS seller_stripe_account_id
+      FROM orders o
+      JOIN listings l ON l.id = o.listing_id
+      JOIN users buyer ON buyer.id = o.buyer_id
+      JOIN users seller ON seller.id = o.seller_id
+      WHERE o.id = ?
+    `).get(id);
+    res.json({ ...result, order: updated });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
 router.patch('/orders/:id', (req, res) => {
   const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ error: 'Invalid order ID.' });
+  }
   const { status, payment_status, handover_spot } = req.body || {};
   const existing = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
   if (!existing) return res.status(404).json({ error: 'Order not found.' });
+
+  const heldEscrowStates = [
+    'held_in_escrow',
+    'held_awaiting_seller_payout',
+    'disputed_held',
+    'partially_refunded',
+    'refund_required',
+  ];
+  if (
+    (status === 'completed' || status === 'cancelled') &&
+    heldEscrowStates.includes(existing.payment_status)
+  ) {
+    return res.status(409).json({
+      error:
+        status === 'completed'
+          ? 'This order holds escrow funds. Use "Release Payout" to transfer funds safely to the seller.'
+          : 'This order holds escrow funds. Use "Refund Buyer" to cancel and refund funds safely.',
+    });
+  }
 
   let nextStatus = existing.status;
   if (status !== undefined) {
@@ -544,7 +679,22 @@ router.patch('/orders/:id', (req, res) => {
 
   let nextPayStatus = existing.payment_status;
   if (payment_status !== undefined) {
-    if (!['pending', 'paid', 'refunded', 'cancelled'].includes(payment_status)) {
+    if (
+      ![
+        'pending',
+        'awaiting_payment',
+        'held_in_escrow',
+        'held_awaiting_seller_payout',
+        'released_to_seller',
+        'disputed_held',
+        'partially_refunded',
+        'refund_required',
+        'paid',
+        'pay_on_handover',
+        'refunded',
+        'cancelled',
+      ].includes(payment_status)
+    ) {
       return res.status(400).json({ error: 'Invalid payment status.' });
     }
     nextPayStatus = payment_status;
@@ -557,8 +707,20 @@ router.patch('/orders/:id', (req, res) => {
   db.prepare('UPDATE orders SET status = ?, payment_status = ?, handover_spot = ? WHERE id = ?')
     .run(nextStatus, nextPayStatus, nextSpot, id);
 
+  if (nextPayStatus !== existing.payment_status) {
+    recordLedgerEvent({
+      orderId: existing.id,
+      orderCode: existing.order_code,
+      eventType: 'admin_status_override',
+      amountPln: existing.total_pln,
+      provider: existing.payment_provider || 'nomady_admin',
+      actorUserId: req.admin.id,
+      note: `Admin manually updated payment_status: ${existing.payment_status} -> ${nextPayStatus}`,
+    });
+  }
+
   if (status === 'cancelled' && existing.order_type === 'buy') {
-    db.prepare("UPDATE listings SET status = 'active' WHERE id = ?").run(existing.listing_id);
+    safeRelistBuyListingIfUnused(existing.listing_id, existing.id);
   }
   const updated = db.prepare(`
     SELECT o.*, l.title_en, l.title_pl, l.district AS listing_district, l.images_json AS listing_images_json,
@@ -650,6 +812,7 @@ router.patch('/users/:id', (req, res) => {
     fields.push('name = ?');
     params.push(cleanName);
   }
+  let bumpTokens = Boolean(b.force_logout);
   if (b.email !== undefined) {
     const cleanEmail = String(b.email || '').trim().toLowerCase();
     if (!isValidEmail(cleanEmail) || cleanEmail.length > 254) {
@@ -659,6 +822,15 @@ router.patch('/users/:id', (req, res) => {
     if (conflict) return res.status(409).json({ error: 'Email is already in use by another account.' });
     fields.push('email = ?');
     params.push(cleanEmail);
+    if (cleanEmail !== String(existing.email || '').toLowerCase()) {
+      if (b.email_verified === undefined) {
+        fields.push('email_verified = 0');
+      }
+      if (b.verified === undefined) {
+        fields.push('verified = 0');
+      }
+      bumpTokens = true;
+    }
   }
   if (b.bio !== undefined) { fields.push('bio = ?'); params.push(clipText(b.bio, 600)); }
   if (b.home_city !== undefined) { fields.push('home_city = ?'); params.push(clipText(b.home_city, 80)); }
@@ -679,7 +851,6 @@ router.patch('/users/:id', (req, res) => {
   if (b.phone_verified !== undefined) { fields.push('phone_verified = ?'); params.push(b.phone_verified ? 1 : 0); }
   if (b.role !== undefined && ['user', 'admin'].includes(b.role)) { fields.push('role = ?'); params.push(b.role); }
 
-  let bumpTokens = Boolean(b.force_logout);
   if (b.status !== undefined && ['active', 'suspended'].includes(b.status)) {
     fields.push('status = ?');
     params.push(b.status);
@@ -716,22 +887,32 @@ router.patch('/users/:id', (req, res) => {
 
 router.delete('/users/:id', (req, res) => {
   const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ error: 'Invalid user ID.' });
+  }
   if (id === req.admin.id) {
     return res.status(400).json({ error: 'Cannot delete your own active admin account.' });
   }
   const row = db.prepare('SELECT id, email FROM users WHERE id = ?').get(id);
   if (!row) return res.status(404).json({ error: 'User not found.' });
   const openOrders = db
-    .prepare("SELECT COUNT(*) AS cnt FROM orders WHERE (buyer_id = ? OR seller_id = ?) AND status IN ('pending', 'confirmed', 'active')")
+    .prepare(`
+      SELECT COUNT(*) AS cnt FROM orders
+      WHERE (buyer_id = ? OR seller_id = ?)
+        AND (
+          status IN ('pending', 'confirmed', 'active', 'disputed')
+          OR payment_status IN ('held_in_escrow', 'held_awaiting_seller_payout', 'disputed_held', 'partially_refunded', 'refund_required')
+        )
+    `)
     .get(id, id).cnt;
   if (openOrders > 0) {
-    return res.status(409).json({ error: 'Cannot delete user while active or pending orders exist.' });
+    return res.status(409).json({ error: 'Cannot delete user while active, pending, disputed, or escrow-held orders exist.' });
   }
   let txOpen = false;
   try {
     db.exec('BEGIN IMMEDIATE;');
     txOpen = true;
-    db.prepare('DELETE FROM auth_codes WHERE target_key = ? OR target_key = ?').run(String(id), row.email);
+    db.prepare("DELETE FROM auth_codes WHERE target_key = ? OR target_key = ? OR target_key LIKE ?").run(String(id), row.email, `${id}:%`);
     db.prepare("DELETE FROM votes WHERE target_type = 'review' AND target_id IN (SELECT id FROM reviews WHERE author_id = ?)").run(id);
     db.prepare("DELETE FROM votes WHERE target_type = 'listing' AND target_id IN (SELECT id FROM listings WHERE seller_id = ?)").run(id);
     db.prepare("DELETE FROM reviews WHERE target_type = 'listing' AND target_id IN (SELECT id FROM listings WHERE seller_id = ?)").run(id);
@@ -1347,7 +1528,10 @@ router.put('/site-settings', (req, res) => {
           const ch = b.chapters[idx];
           const curCh = baseChapters[idx] || def;
           const rawHref = String(ch?.href ?? curCh.href ?? '/marketplace').trim();
-          const safeHref = rawHref.startsWith('/') ? rawHref.slice(0, 120) : (curCh.href || '/marketplace');
+          const safeHref =
+            rawHref.startsWith('/') && !rawHref.startsWith('//') && !rawHref.startsWith('/\\')
+              ? rawHref.slice(0, 120)
+              : (curCh.href || '/marketplace');
           return {
             id: Number(def.id || idx + 1),
             eyebrow_en: clipText(ch?.eyebrow_en ?? curCh.eyebrow_en ?? '', 120),
@@ -1363,6 +1547,10 @@ router.put('/site-settings', (req, res) => {
         })
       : baseChapters;
 
+  const cleanEmailSetting = (raw, fallback) => {
+    const val = clipText(raw ?? fallback ?? '', 120).trim();
+    return !val || isValidEmail(val) ? val : fallback || '';
+  };
   const sanitized = {
     ...current,
     hero_eyebrow_en: clipText(b.hero_eyebrow_en ?? current.hero_eyebrow_en ?? '', 120),
@@ -1380,24 +1568,22 @@ router.put('/site-settings', (req, res) => {
     legal_regon: clipText(b.legal_regon ?? current.legal_regon, 100),
     legal_capital: clipText(b.legal_capital ?? current.legal_capital, 120),
     legal_phone: clipText(b.legal_phone ?? current.legal_phone ?? '', 60),
-    legal_email: clipText(b.legal_email ?? current.legal_email, 120),
-    dsa_email: clipText(b.dsa_email ?? current.dsa_email, 120),
-    contact_email: clipText(b.contact_email ?? current.contact_email ?? DEFAULT_SITE_SETTINGS.contact_email, 120),
-    partners_email: clipText(b.partners_email ?? current.partners_email ?? DEFAULT_SITE_SETTINGS.partners_email, 120),
+    legal_email: cleanEmailSetting(b.legal_email, current.legal_email),
+    dsa_email: cleanEmailSetting(b.dsa_email, current.dsa_email),
+    contact_email: cleanEmailSetting(b.contact_email, current.contact_email ?? DEFAULT_SITE_SETTINGS.contact_email),
+    partners_email: cleanEmailSetting(b.partners_email, current.partners_email ?? DEFAULT_SITE_SETTINGS.partners_email),
     support_hours: clipText(b.support_hours ?? current.support_hours ?? DEFAULT_SITE_SETTINGS.support_hours, 120),
-    social_instagram: (() => {
-      const raw = clipText(b.social_instagram ?? current.social_instagram ?? DEFAULT_SITE_SETTINGS.social_instagram, 240);
-      if (!raw) return '';
-      try {
-        const parsed = new URL(raw);
-        return parsed.protocol === 'https:' ? parsed.toString() : (current.social_instagram ?? DEFAULT_SITE_SETTINGS.social_instagram);
-      } catch {
-        return current.social_instagram ?? DEFAULT_SITE_SETTINGS.social_instagram;
-      }
-    })(),
+    social_instagram: sanitizeHttpsUrl(
+      b.social_instagram ?? current.social_instagram ?? DEFAULT_SITE_SETTINGS.social_instagram,
+      current.social_instagram ?? DEFAULT_SITE_SETTINGS.social_instagram
+    ),
+    social_facebook: sanitizeHttpsUrl(
+      b.social_facebook ?? current.social_facebook ?? DEFAULT_SITE_SETTINGS.social_facebook,
+      current.social_facebook ?? DEFAULT_SITE_SETTINGS.social_facebook
+    ),
     payment_provider_name: clipText(b.payment_provider_name ?? current.payment_provider_name ?? '', 200),
     terms_effective_date: clipText(b.terms_effective_date ?? current.terms_effective_date ?? '', 40),
-    commission_rate: Number.isFinite(commissionRaw) ? Math.max(0, Math.min(20, Math.round(commissionRaw * 100) / 100)) : 0,
+    commission_rate: Number.isFinite(commissionRaw) ? Math.max(0, Math.min(20, Math.round(commissionRaw * 100) / 100)) : 3,
     eur_rate: Number.isFinite(eurRaw) ? Math.max(1, Math.min(20, Math.round(eurRaw * 100) / 100)) : 4.3,
     announcement_enabled: b.announcement_enabled === true,
     announcement_en: clipText(b.announcement_en ?? current.announcement_en ?? '', 220),
@@ -1475,7 +1661,19 @@ function listDatabaseBackups() {
     });
 }
 
-router.get('/system', (_req, res) => {
+function sanitizeHttpsUrl(input, fallback = '') {
+  const raw = clipText(input, 240);
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' ? parsed.toString() : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+router.get('/system', (req, res) => {
+  const gCfg = getGoogleOAuthConfig(req);
   const dbBytes = fs.existsSync(DB_PATH) ? fs.statSync(DB_PATH).size : 0;
   let uploadsCount = 0;
   let uploadsBytes = 0;
@@ -1495,6 +1693,16 @@ router.get('/system', (_req, res) => {
   }
   const nsfwModelPath = path.resolve(path.dirname(DB_PATH), 'models', 'nsfw_vit_int8.onnx');
 
+  const payCfg = getPaymentConfig();
+  const escrowHeldRow = db
+    .prepare(
+      "SELECT COUNT(*) AS cnt, COALESCE(SUM(total_pln), 0) AS total FROM orders WHERE payment_status IN ('held_in_escrow', 'held_awaiting_seller_payout', 'disputed_held')"
+    )
+    .get();
+  const awaitingOnboardingCount = db
+    .prepare("SELECT COUNT(*) AS cnt FROM orders WHERE payout_status = 'awaiting_seller_onboarding'")
+    .get().cnt;
+
   res.json({
     runtime: {
       nodeVersion: process.version,
@@ -1508,8 +1716,26 @@ router.get('/system', (_req, res) => {
       smtpConfigured: isSmtpConfigured(),
       smsConfigured: isSmsConfigured(),
       googleOAuthConfigured: Boolean(process.env.GOOGLE_CLIENT_ID),
-      stripeConfigured: Boolean(process.env.STRIPE_SECRET_KEY),
+      googleOAuth: {
+        clientIdConfigured: Boolean(gCfg.clientId),
+        clientSecretConfigured: Boolean(gCfg.clientSecret),
+        mode: gCfg.oauthFlowEnabled
+          ? 'OAuth 2.0 + PKCE'
+          : gCfg.gsiEnabled
+            ? 'GSI Only'
+            : gCfg.demoMode
+              ? 'Demo Mode'
+              : 'Not configured',
+        redirectUri: gCfg.redirectUri,
+      },
+      stripeConfigured: payCfg.stripeConfigured,
       nsfwModelPresent: fs.existsSync(nsfwModelPath),
+    },
+    payments: {
+      ...payCfg,
+      escrowHeldPln: Math.round(Number(escrowHeldRow?.total || 0) * 100) / 100,
+      escrowHeldCount: Number(escrowHeldRow?.cnt || 0),
+      awaitingOnboardingCount: Number(awaitingOnboardingCount || 0),
     },
     backups: listDatabaseBackups(),
   });

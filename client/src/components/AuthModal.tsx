@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, KeyRound, ShieldCheck, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { api } from '../lib/api';
+import { UserAvatar } from './UserAvatar';
 import type { User } from '../types';
 
 declare global {
@@ -18,11 +19,27 @@ declare global {
   }
 }
 
+export const GoogleLogoSvg: React.FC<{ size?: number }> = ({ size = 18 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+    <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
+    <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
+    <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
+    <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
+  </svg>
+);
+
+interface GooglePendingProfile {
+  name: string;
+  email: string;
+  avatar_url: string;
+}
+
 interface AuthCardProps {
   initialTab?: 'login' | 'register';
   onSuccess?: () => void;
   onClose?: () => void;
   isModal?: boolean;
+  returnTo?: string;
 }
 
 export const AuthCard: React.FC<AuthCardProps> = ({
@@ -30,8 +47,11 @@ export const AuthCard: React.FC<AuthCardProps> = ({
   onSuccess,
   onClose,
   isModal = true,
+  returnTo,
 }) => {
   const { setUser, refreshMe, siteSettings, t, lang, notify } = useApp();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [view, setView] = useState<'login' | 'register' | 'forgot'>(initialTab);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -50,15 +70,22 @@ export const AuthCard: React.FC<AuthCardProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [googlePickerOpen, setGooglePickerOpen] = useState(false);
+  const [customGoogleName, setCustomGoogleName] = useState('');
   const [customGoogleEmail, setCustomGoogleEmail] = useState('');
   const [googleClientId, setGoogleClientId] = useState<string | null>(null);
+  const [googleOAuthEnabled, setGoogleOAuthEnabled] = useState(false);
   const [googleDemoMode, setGoogleDemoMode] = useState(false);
+  const [gsiLoadError, setGsiLoadError] = useState(false);
+  const [googlePendingProfile, setGooglePendingProfile] = useState<GooglePendingProfile | null>(null);
   const [googlePendingPayload, setGooglePendingPayload] = useState<{
     credential?: string;
     demoProfile?: { email: string; name: string };
   } | null>(null);
+  const [googleName, setGoogleName] = useState('');
+  const [googleHomeCity, setGoogleHomeCity] = useState('Warsaw, Poland');
   const [googleTermsAccepted, setGoogleTermsAccepted] = useState(false);
   const [googleMarketing, setGoogleMarketing] = useState(false);
+  const gsiContainerRef = useRef<HTMLDivElement | null>(null);
   const gsiButtonRef = useRef<HTMLDivElement | null>(null);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [marketingConsent, setMarketingConsent] = useState(false);
@@ -69,16 +96,92 @@ export const AuthCard: React.FC<AuthCardProps> = ({
   }, [initialTab]);
 
   useEffect(() => {
-    api<{ googleClientId: string | null; googleDemoMode: boolean }>('/api/auth/config')
+    api<{
+      googleClientId: string | null;
+      googleOAuthEnabled?: boolean;
+      googleDemoMode: boolean;
+    }>('/api/auth/config')
       .then((res) => {
         setGoogleClientId(res.googleClientId || null);
+        setGoogleOAuthEnabled(Boolean(res.googleOAuthEnabled));
         setGoogleDemoMode(Boolean(res.googleDemoMode));
       })
       .catch(() => {});
   }, []);
 
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const gComplete = params.get('google_complete') === '1';
+    const gErr = params.get('google_error');
+
+    if (gErr) {
+      const messages: Record<string, { en: string; pl: string }> = {
+        cancelled: {
+          en: 'Google sign-in was cancelled. You can try again or use email below.',
+          pl: 'Logowanie przez Google zostało anulowane. Spróbuj ponownie lub użyj e-maila.',
+        },
+        invalid_state: {
+          en: 'Google sign-in session expired. Please try again.',
+          pl: 'Sesja logowania Google wygasła. Spróbuj ponownie.',
+        },
+        not_configured: {
+          en: 'Google OAuth redirect is not configured on this server.',
+          pl: 'Logowanie Google OAuth nie jest skonfigurowane na tym serwerze.',
+        },
+        admin_blocked: {
+          en: 'Administrator accounts must sign in with email and password.',
+          pl: 'Konta administratorów muszą logować się przez e-mail i hasło.',
+        },
+        suspended: {
+          en: 'This account is suspended. Contact info@thenomady.com.',
+          pl: 'To konto jest zawieszone. Skontaktuj się z info@thenomady.com.',
+        },
+        different_account: {
+          en: 'This email is already linked to a different Google account.',
+          pl: 'Ten adres e-mail jest już połączony z innym kontem Google.',
+        },
+        session_expired: {
+          en: 'Your session expired before linking Google. Please sign in and retry.',
+          pl: 'Twoja sesja wygasła przed połączeniem z Google. Zaloguj się ponownie.',
+        },
+        failed: {
+          en: 'Google authentication failed. Please try again.',
+          pl: 'Uwierzytelnienie Google nie powiodło się. Spróbuj ponownie.',
+        },
+      };
+      const entry = messages[gErr] || messages.failed;
+      setError(lang === 'pl' ? entry.pl : entry.en);
+      params.delete('google_error');
+      const nextSearch = params.toString();
+      navigate(`${location.pathname}${nextSearch ? `?${nextSearch}` : ''}`, { replace: true });
+    }
+
+    if (gComplete) {
+      api<{ profile: GooglePendingProfile | null }>('/api/auth/google/pending')
+        .then((res) => {
+          if (res.profile) {
+            setGooglePendingProfile(res.profile);
+            setGooglePendingPayload(null);
+            setGoogleName(res.profile.name || '');
+            setGoogleHomeCity('Warsaw, Poland');
+            setGoogleTermsAccepted(false);
+            setGoogleMarketing(false);
+            setView('register');
+          } else {
+            setError(
+              lang === 'pl'
+                ? 'Sesja rejestracji Google wygasła. Kliknij ponownie przycisk Google.'
+                : 'Your Google sign-up session expired. Please click Continue with Google again.'
+            );
+          }
+        })
+        .catch(() => {});
+    }
+  }, [location.pathname, location.search, lang, navigate]);
+
   const switchView = (next: 'login' | 'register' | 'forgot') => {
     setView(next);
+    setGooglePickerOpen(false);
     setError('');
   };
 
@@ -129,8 +232,8 @@ export const AuthCard: React.FC<AuthCardProps> = ({
       if (view === 'register' && !res.user.verified) {
         notify(
           lang === 'pl'
-            ? `Witaj, ${res.user.name}! Zweryfikuj e-mail lub telefon SMS, aby kupować i sprzedawać.`
-            : `Welcome, ${res.user.name}! Verify via Email or SMS in 30s to buy & sell.`,
+            ? `Witaj, ${res.user.name}! Zweryfikuj e-mail oraz telefon SMS, aby kupować i sprzedawać.`
+            : `Welcome, ${res.user.name}! Verify both Email and SMS to buy & sell.`,
           'info'
         );
       } else {
@@ -182,38 +285,75 @@ export const AuthCard: React.FC<AuthCardProps> = ({
     }
   };
 
+  const clearPendingGoogleState = useCallback(() => {
+    setGooglePendingProfile(null);
+    setGooglePendingPayload(null);
+    setGoogleTermsAccepted(false);
+    setGoogleMarketing(false);
+    api('/api/auth/google/cancel-pending', { method: 'POST' }).catch(() => {});
+    const params = new URLSearchParams(location.search);
+    if (params.has('google_complete')) {
+      params.delete('google_complete');
+      const nextSearch = params.toString();
+      navigate(`${location.pathname}${nextSearch ? `?${nextSearch}` : ''}`, { replace: true });
+    }
+  }, [location.pathname, location.search, navigate]);
+
   const submitGoogleAuth = useCallback(
     async (payload: {
       credential?: string;
       demoProfile?: { email: string; name: string };
       accepted_terms?: boolean;
       marketing_consent?: boolean;
+      name?: string;
+      home_city?: string;
     }) => {
       setError('');
       setLoading(true);
       try {
-        const res = await api<{ user: User }>('/api/auth/google', {
+        const res = await api<{ user: User; isNewUser?: boolean }>('/api/auth/google', {
           method: 'POST',
           body: JSON.stringify(payload),
         });
         setUser(res.user);
         await refreshMe();
         setGooglePickerOpen(false);
+        setGooglePendingProfile(null);
         setGooglePendingPayload(null);
         setGoogleTermsAccepted(false);
         setGoogleMarketing(false);
         onSuccess?.();
-        notify(
-          lang === 'pl' ? `Połączono przez Google: ${res.user.name}` : `Signed in with Google as ${res.user.name}`
-        );
+        if (res.isNewUser) {
+          notify(
+            lang === 'pl'
+              ? `Witamy, ${res.user.name}! Konto Google utworzone i zweryfikowane.`
+              : `Welcome, ${res.user.name}! Google account created & verified.`
+          );
+        } else {
+          notify(
+            lang === 'pl' ? `Zalogowano przez Google: ${res.user.name}` : `Signed in with Google as ${res.user.name}`
+          );
+        }
       } catch (err) {
-        const e = err as Error & { code?: string };
+        const e = err as Error & { code?: string; data?: { profile?: GooglePendingProfile } };
         if (e.code === 'TERMS_REQUIRED') {
+          const fallbackName = payload.demoProfile?.name || payload.demoProfile?.email?.split('@')[0] || '';
+          const fallbackEmail = payload.demoProfile?.email || '';
+          const profile = e.data?.profile || {
+            name: fallbackName,
+            email: fallbackEmail,
+            avatar_url: '',
+          };
+          setGooglePendingProfile(profile);
           setGooglePendingPayload({
             credential: payload.credential,
             demoProfile: payload.demoProfile,
           });
+          setGoogleName(profile.name || '');
+          setGoogleHomeCity('Warsaw, Poland');
           setGoogleTermsAccepted(false);
+          setGoogleMarketing(false);
+          setGooglePickerOpen(false);
         } else {
           setError(e.message);
         }
@@ -224,16 +364,81 @@ export const AuthCard: React.FC<AuthCardProps> = ({
     [lang, notify, onSuccess, refreshMe, setUser]
   );
 
+  const handleCompleteGoogleSignup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!googleTermsAccepted) {
+      setError(
+        lang === 'pl'
+          ? 'Aby utworzyć konto, zaakceptuj Regulamin i Politykę Prywatności (RODO).'
+          : 'You must accept the Terms of Service and Privacy Policy (RODO).'
+      );
+      return;
+    }
+    setError('');
+    setLoading(true);
+    try {
+      let res: { user: User; isNewUser?: boolean };
+      try {
+        res = await api<{ user: User; isNewUser?: boolean }>('/api/auth/google/complete', {
+          method: 'POST',
+          body: JSON.stringify({
+            accepted_terms: true,
+            marketing_consent: googleMarketing,
+            name: googleName.trim() || googlePendingProfile?.name,
+            home_city: googleHomeCity.trim() || 'Warsaw, Poland',
+          }),
+        });
+      } catch (completeErr) {
+        if (googlePendingPayload) {
+          res = await api<{ user: User; isNewUser?: boolean }>('/api/auth/google', {
+            method: 'POST',
+            body: JSON.stringify({
+              ...googlePendingPayload,
+              accepted_terms: true,
+              marketing_consent: googleMarketing,
+              name: googleName.trim() || googlePendingProfile?.name,
+              home_city: googleHomeCity.trim() || 'Warsaw, Poland',
+            }),
+          });
+        } else {
+          throw completeErr;
+        }
+      }
+      setUser(res.user);
+      await refreshMe();
+      setGooglePendingProfile(null);
+      setGooglePendingPayload(null);
+      setGoogleTermsAccepted(false);
+      setGoogleMarketing(false);
+      onSuccess?.();
+      notify(
+        lang === 'pl'
+          ? `Witamy, ${res.user.name}! Konto Google utworzone i zweryfikowane.`
+          : `Welcome, ${res.user.name}! Google account created & verified.`
+      );
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    if (!googleClientId || view === 'forgot') return;
+    if (!googleClientId || googleOAuthEnabled || view === 'forgot' || googlePendingProfile) return;
     const renderGsi = () => {
       if (!gsiButtonRef.current || !window.google?.accounts?.id) return;
       gsiButtonRef.current.innerHTML = '';
+      const containerWidth = gsiContainerRef.current?.clientWidth || 340;
+      const btnWidth = Math.max(240, Math.min(400, Math.floor(containerWidth)));
       window.google.accounts.id.initialize({
         client_id: googleClientId,
         callback: (resp) => {
           if (resp?.credential) {
-            submitGoogleAuth({ credential: resp.credential });
+            submitGoogleAuth({
+              credential: resp.credential,
+              accepted_terms: view === 'register' && acceptedTerms ? true : undefined,
+              marketing_consent: view === 'register' && acceptedTerms ? marketingConsent : undefined,
+            });
           }
         },
       });
@@ -241,7 +446,9 @@ export const AuthCard: React.FC<AuthCardProps> = ({
         theme: 'outline',
         size: 'large',
         shape: 'pill',
-        width: 340,
+        text: view === 'register' ? 'signup_with' : 'signin_with',
+        locale: lang,
+        width: btnWidth,
       });
     };
 
@@ -250,10 +457,15 @@ export const AuthCard: React.FC<AuthCardProps> = ({
       return;
     }
 
+    const onScriptErr = () => setGsiLoadError(true);
     const existingScript = document.querySelector<HTMLScriptElement>('script[data-nomady-gsi="1"]');
     if (existingScript) {
       existingScript.addEventListener('load', renderGsi);
-      return () => existingScript.removeEventListener('load', renderGsi);
+      existingScript.addEventListener('error', onScriptErr);
+      return () => {
+        existingScript.removeEventListener('load', renderGsi);
+        existingScript.removeEventListener('error', onScriptErr);
+      };
     }
 
     const script = document.createElement('script');
@@ -262,16 +474,40 @@ export const AuthCard: React.FC<AuthCardProps> = ({
     script.defer = true;
     script.dataset.nomadyGsi = '1';
     script.addEventListener('load', renderGsi);
+    script.addEventListener('error', onScriptErr);
     document.head.appendChild(script);
     return () => {
       script.removeEventListener('load', renderGsi);
+      script.removeEventListener('error', onScriptErr);
     };
-  }, [googleClientId, view, submitGoogleAuth]);
+  }, [googleClientId, googleOAuthEnabled, view, googlePendingProfile, lang, acceptedTerms, marketingConsent, submitGoogleAuth]);
 
   const handleGoogleSignIn = (demoEmail: string, demoName: string) =>
-    submitGoogleAuth({ demoProfile: { email: demoEmail, name: demoName } });
+    submitGoogleAuth({
+      demoProfile: { email: demoEmail, name: demoName },
+      accepted_terms: view === 'register' && acceptedTerms ? true : undefined,
+      marketing_consent: view === 'register' && acceptedTerms ? marketingConsent : undefined,
+    });
 
-  const canGoogle = Boolean(googleClientId || googleDemoMode);
+  const handleStartOAuthRedirect = () => {
+    const mode = view === 'register' ? 'register' : 'login';
+    const currentPath =
+      location.pathname === '/login' || location.pathname === '/register'
+        ? '/dashboard'
+        : `${location.pathname}${location.search}`;
+    const targetReturn = returnTo || currentPath || '/dashboard';
+    const params = new URLSearchParams({
+      mode,
+      returnTo: targetReturn,
+    });
+    if (view === 'register' && acceptedTerms) {
+      params.set('accepted_terms', '1');
+      if (marketingConsent) params.set('marketing_consent', '1');
+    }
+    window.location.href = `/api/auth/google/start?${params.toString()}`;
+  };
+
+  const canGoogle = Boolean(googleOAuthEnabled || googleClientId || googleDemoMode);
 
   return (
     <div
@@ -302,22 +538,83 @@ export const AuthCard: React.FC<AuthCardProps> = ({
 
         {view !== 'forgot' && (
           <>
+            {!googlePendingProfile && (
+              <div className="mt-5 grid grid-cols-2 p-1 rounded-2xl bg-surface-muted mb-4">
+                <button
+                  type="button"
+                  onClick={() => switchView('login')}
+                  className={`py-2 rounded-xl text-xs font-bold transition ${
+                    view === 'login' ? 'bg-white shadow-sm text-ink-primary' : 'text-ink-secondary'
+                  }`}
+                >
+                  {t.auth.loginTab}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchView('register')}
+                  className={`py-2 rounded-xl text-xs font-bold transition ${
+                    view === 'register' ? 'bg-white shadow-sm text-ink-primary' : 'text-ink-secondary'
+                  }`}
+                >
+                  {t.auth.registerTab}
+                </button>
+              </div>
+            )}
+
             {canGoogle && (
               <>
-                {googlePendingPayload ? (
-                  <div className="mt-4 p-4 rounded-2xl bg-surface-bg border border-nomad-green/35 space-y-3">
-                    <div className="flex items-center justify-between">
+                {googlePendingProfile ? (
+                  <form
+                    onSubmit={handleCompleteGoogleSignup}
+                    className="mt-4 p-4 rounded-2xl bg-surface-bg border border-nomad-green/35 space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-ink-primary">
-                        {lang === 'pl' ? 'Dokończ rejestrację Google (RODO)' : 'Complete Google Account Setup (RODO)'}
+                        {lang === 'pl' ? 'Dokończ rejestrację Google (RODO)' : 'Complete Google Sign-Up (RODO)'}
                       </span>
                       <button
                         type="button"
-                        onClick={() => setGooglePendingPayload(null)}
+                        onClick={clearPendingGoogleState}
                         className="text-xs text-ink-muted hover:text-ink-primary"
                       >
                         {lang === 'pl' ? 'Anuluj' : 'Cancel'}
                       </button>
                     </div>
+
+                    <div className="flex items-center gap-3 p-2.5 rounded-xl bg-white border border-surface-border">
+                      <UserAvatar
+                        src={googlePendingProfile.avatar_url}
+                        name={googleName || googlePendingProfile.name}
+                        sizeClass="w-10 h-10 text-xs"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-bold text-ink-primary truncate">
+                          {googleName || googlePendingProfile.name}
+                        </div>
+                        <div className="text-[11px] text-ink-muted truncate">{googlePendingProfile.email}</div>
+                      </div>
+                      <GoogleLogoSvg size={16} />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        required
+                        minLength={2}
+                        value={googleName}
+                        onChange={(e) => setGoogleName(e.target.value)}
+                        placeholder={t.auth.nameLabel}
+                        className="w-full px-3 py-2 rounded-xl border border-surface-border bg-white text-xs focus:outline-none focus:ring-2 focus:ring-nomad-green"
+                      />
+                      <input
+                        type="text"
+                        value={googleHomeCity}
+                        onChange={(e) => setGoogleHomeCity(e.target.value)}
+                        placeholder={t.auth.homeCityLabel}
+                        className="w-full px-3 py-2 rounded-xl border border-surface-border bg-white text-xs focus:outline-none focus:ring-2 focus:ring-nomad-green"
+                      />
+                    </div>
+
                     <label className="flex items-start gap-2 text-xs text-ink-secondary leading-snug cursor-pointer">
                       <input
                         type="checkbox"
@@ -354,46 +651,67 @@ export const AuthCard: React.FC<AuthCardProps> = ({
                           : 'Optional (Art. 398 PKE): Send me Warsaw event invitations by email.'}
                       </span>
                     </label>
+                    {error && !googlePickerOpen && <p className="text-xs text-red-600 font-semibold">{error}</p>}
                     <button
-                      type="button"
+                      type="submit"
                       disabled={!googleTermsAccepted || loading}
-                      onClick={() =>
-                        submitGoogleAuth({
-                          ...googlePendingPayload,
-                          accepted_terms: true,
-                          marketing_consent: googleMarketing,
-                        })
-                      }
-                      className="w-full py-2.5 rounded-xl bg-nomad-green text-white text-xs font-bold disabled:opacity-45"
+                      className="w-full py-2.5 rounded-xl bg-nomad-green hover:bg-nomad-greenDark text-white text-xs font-bold disabled:opacity-45 transition"
                     >
-                      {loading ? '...' : lang === 'pl' ? 'Utwórz konto Google' : 'Complete Google Sign-Up'}
+                      {loading ? '...' : lang === 'pl' ? 'Utwórz zweryfikowane konto Google' : 'Complete Google Sign-Up'}
                     </button>
-                  </div>
+                    <p className="text-[10.5px] text-ink-muted leading-relaxed">
+                      {lang === 'pl' ? (
+                        <>
+                          Klauzula RODO (art. 13): Administratorem danych jest {siteSettings?.legal_name?.trim() || 'Nomady spółka z ograniczoną odpowiedzialnością'} ({siteSettings?.legal_address?.trim() || 'z siedzibą w Warszawie'}). Szczegóły w{' '}
+                          <Link to="/privacy" onClick={onClose} className="underline font-semibold">Polityce Prywatności</Link>.
+                        </>
+                      ) : (
+                        <>
+                          RODO Art. 13 Notice: Data controller is {siteSettings?.legal_name?.trim() || 'Nomady spółka z ograniczoną odpowiedzialnością'} ({siteSettings?.legal_address?.trim() || 'Warsaw, Poland'}). Full details in{' '}
+                          <Link to="/privacy" onClick={onClose} className="underline font-semibold">Privacy Policy</Link>.
+                        </>
+                      )}
+                    </p>
+                  </form>
+                ) : googleOAuthEnabled ? (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={handleStartOAuthRedirect}
+                    className="w-full flex items-center justify-center gap-3 py-3 px-4 rounded-2xl border border-surface-border bg-white hover:bg-surface-bg font-semibold text-sm transition shadow-sm disabled:opacity-50"
+                  >
+                    <GoogleLogoSvg />
+                    {view === 'register' ? t.auth.signUpGoogle : t.auth.signInGoogle}
+                  </button>
                 ) : googleClientId ? (
-                  <div className="mt-4 flex justify-center">
-                    <div ref={gsiButtonRef} />
+                  <div className="space-y-2">
+                    <div ref={gsiContainerRef} className="w-full flex justify-center min-h-[44px]">
+                      <div ref={gsiButtonRef} />
+                    </div>
+                    {gsiLoadError && (
+                      <p className="text-xs text-red-600 text-center">
+                        {lang === 'pl'
+                          ? 'Nie udało się załadować przycisku Google (sprawdź blokadę reklam).'
+                          : 'Could not load Google Sign-In button. Check ad/tracker blockers or use email below.'}
+                      </p>
+                    )}
                   </div>
                 ) : !googlePickerOpen ? (
                   <button
                     type="button"
                     onClick={() => setGooglePickerOpen(true)}
-                    className="mt-5 w-full flex items-center justify-center gap-3 py-3 px-4 rounded-2xl border border-surface-border bg-white hover:bg-surface-bg font-semibold text-sm transition shadow-sm"
+                    className="w-full flex items-center justify-center gap-3 py-3 px-4 rounded-2xl border border-surface-border bg-white hover:bg-surface-bg font-semibold text-sm transition shadow-sm"
                   >
-                    <svg width="18" height="18" viewBox="0 0 24 24">
-                      <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
-                      <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
-                      <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
-                      <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
-                    </svg>
-                    {t.auth.continueGoogle}
+                    <GoogleLogoSvg />
+                    {view === 'register' ? t.auth.signUpGoogle : t.auth.signInGoogle}
                   </button>
                 ) : (
-                  <div className="mt-4 p-4 rounded-2xl bg-surface-bg border border-surface-border space-y-2.5">
+                  <div className="p-4 rounded-2xl bg-surface-bg border border-surface-border space-y-3">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold uppercase tracking-wider text-ink-secondary">
                         {lang === 'pl'
-                          ? googleDemoMode ? 'Lokalne logowanie testowe Google' : 'Logowanie Google'
-                          : googleDemoMode ? 'Local Google Test Sign-In' : 'Google Sign-In'}
+                          ? googleDemoMode ? 'Lokalne konto testowe Google' : 'Logowanie Google'
+                          : googleDemoMode ? 'Local Google Account Picker' : 'Google Sign-In'}
                       </span>
                       <button
                         type="button"
@@ -403,56 +721,70 @@ export const AuthCard: React.FC<AuthCardProps> = ({
                         {lang === 'pl' ? 'Anuluj' : 'Cancel'}
                       </button>
                     </div>
-                    <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => handleGoogleSignIn('alex@thenomady.com', 'Alex Rivera')}
+                      className="w-full flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white border border-surface-border hover:border-nomad-green text-left transition"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-ink-primary">Alex Rivera</div>
+                        <div className="text-[11px] text-ink-muted truncate">alex@thenomady.com</div>
+                      </div>
+                      <span className="text-[11px] font-bold text-nomad-green shrink-0">
+                        {lang === 'pl' ? 'Demo konto →' : 'Demo user →'}
+                      </span>
+                    </button>
+                    <div className="space-y-2 pt-1 border-t border-surface-border">
+                      <div className="text-[11px] font-semibold text-ink-muted">
+                        {lang === 'pl' ? 'Lub wpisz własne dane Google:' : 'Or enter custom Google details:'}
+                      </div>
                       <input
-                        type="email"
-                        value={customGoogleEmail}
-                        onChange={(e) => setCustomGoogleEmail(e.target.value)}
-                        placeholder="your.name@gmail.com"
-                        className="flex-1 px-3 py-2 text-xs rounded-xl border border-surface-border bg-white"
+                        type="text"
+                        value={customGoogleName}
+                        onChange={(e) => setCustomGoogleName(e.target.value)}
+                        placeholder={lang === 'pl' ? 'Imię i nazwisko (np. Jan Kowalski)' : 'Full name (e.g. Jan Kowalski)'}
+                        className="w-full px-3 py-2 text-xs rounded-xl border border-surface-border bg-white"
                       />
-                      <button
-                        type="button"
-                        disabled={!customGoogleEmail.includes('@') || loading}
-                        onClick={() => handleGoogleSignIn(customGoogleEmail, customGoogleEmail.split('@')[0])}
-                        className="px-3 py-2 rounded-xl bg-ink-primary text-white text-xs font-bold disabled:opacity-40"
-                      >
-                        {lang === 'pl' ? 'Dalej' : 'Continue'}
-                      </button>
+                      <div className="flex gap-2">
+                        <input
+                          type="email"
+                          value={customGoogleEmail}
+                          onChange={(e) => setCustomGoogleEmail(e.target.value)}
+                          placeholder="your.name@gmail.com"
+                          className="flex-1 px-3 py-2 text-xs rounded-xl border border-surface-border bg-white"
+                        />
+                        <button
+                          type="button"
+                          disabled={!customGoogleEmail.includes('@') || loading}
+                          onClick={() =>
+                            handleGoogleSignIn(
+                              customGoogleEmail,
+                              customGoogleName.trim() || customGoogleEmail.split('@')[0]
+                            )
+                          }
+                          className="px-3.5 py-2 rounded-xl bg-ink-primary text-white text-xs font-bold disabled:opacity-40"
+                        >
+                          {lang === 'pl' ? 'Dalej' : 'Continue'}
+                        </button>
+                      </div>
+                      {error && <p className="text-xs text-red-600 font-semibold">{error}</p>}
                     </div>
                   </div>
                 )}
 
-                <div className="my-4 flex items-center gap-3">
-                  <div className="h-px flex-1 bg-surface-border" />
-                  <span className="text-xs text-ink-muted font-medium">{t.auth.orEmail}</span>
-                  <div className="h-px flex-1 bg-surface-border" />
-                </div>
+                {!googlePendingProfile && (
+                  <div className="my-4 flex items-center gap-3">
+                    <div className="h-px flex-1 bg-surface-border" />
+                    <span className="text-xs text-ink-muted font-medium">{t.auth.orEmail}</span>
+                    <div className="h-px flex-1 bg-surface-border" />
+                  </div>
+                )}
               </>
             )}
 
-            <div className={`grid grid-cols-2 p-1 rounded-2xl bg-surface-muted mb-4 ${!canGoogle ? 'mt-5' : ''}`}>
-              <button
-                type="button"
-                onClick={() => switchView('login')}
-                className={`py-2 rounded-xl text-xs font-bold transition ${
-                  view === 'login' ? 'bg-white shadow-sm text-ink-primary' : 'text-ink-secondary'
-                }`}
-              >
-                {t.auth.loginTab}
-              </button>
-              <button
-                type="button"
-                onClick={() => switchView('register')}
-                className={`py-2 rounded-xl text-xs font-bold transition ${
-                  view === 'register' ? 'bg-white shadow-sm text-ink-primary' : 'text-ink-secondary'
-                }`}
-              >
-                {t.auth.registerTab}
-              </button>
-            </div>
-
-            <form onSubmit={handleSubmit} className="space-y-2.5">
+            {!googlePendingProfile && (
+              <form onSubmit={handleSubmit} className="space-y-2.5">
               {view === 'register' && (
                 <>
                   <input
@@ -580,7 +912,7 @@ export const AuthCard: React.FC<AuthCardProps> = ({
                 </>
               )}
 
-              {error && <p className="text-xs text-red-600 font-semibold">{error}</p>}
+              {error && !googlePickerOpen && <p className="text-xs text-red-600 font-semibold">{error}</p>}
 
               <button
                 type="submit"
@@ -616,6 +948,7 @@ export const AuthCard: React.FC<AuthCardProps> = ({
                 </button>
               )}
             </form>
+            )}
           </>
         )}
 
@@ -649,7 +982,7 @@ export const AuthCard: React.FC<AuthCardProps> = ({
                   placeholder={t.auth.emailLabel}
                   className="w-full px-4 py-2.5 rounded-xl border border-surface-border text-sm"
                 />
-                {error && <p className="text-xs text-red-600 font-semibold">{error}</p>}
+                {error && !googlePickerOpen && <p className="text-xs text-red-600 font-semibold">{error}</p>}
                 <button
                   type="submit"
                   disabled={loading}
@@ -682,7 +1015,7 @@ export const AuthCard: React.FC<AuthCardProps> = ({
                   placeholder={lang === 'pl' ? 'Nowe hasło (min. 8 znaków)' : 'New Password (8+ chars)'}
                   className="w-full px-4 py-2.5 rounded-xl border border-surface-border text-sm"
                 />
-                {error && <p className="text-xs text-red-600 font-semibold">{error}</p>}
+                {error && !googlePickerOpen && <p className="text-xs text-red-600 font-semibold">{error}</p>}
                 <button
                   type="submit"
                   disabled={loading}

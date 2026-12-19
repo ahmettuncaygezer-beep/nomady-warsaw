@@ -21,7 +21,7 @@ export function isSafeOAuthAvatarUrl(url) {
   if (isSafeMediaUrl(url)) return true;
   try {
     const parsed = new URL(String(url).trim());
-    return parsed.protocol === 'https:' && parsed.hostname === 'lh3.googleusercontent.com';
+    return parsed.protocol === 'https:' && /^lh[3-6]\.googleusercontent\.com$/i.test(parsed.hostname);
   } catch {
     return false;
   }
@@ -240,7 +240,7 @@ export function csrfOriginGuard(req, res, next) {
   try {
     const parsed = new URL(candidate);
     const reqHost = req.get('host');
-    if (ALLOWED_ORIGINS.has(parsed.origin) || (reqHost && parsed.host === reqHost)) {
+    if (ALLOWED_ORIGINS.has(parsed.origin) || (!IS_PROD && reqHost && parsed.host === reqHost)) {
       return next();
     }
   } catch {
@@ -259,13 +259,15 @@ export function cleanupUnreferencedUploads(urls) {
     const basename = path.basename(trimmed);
     if (!basename) continue;
     try {
-      const refListings = db.prepare("SELECT 1 FROM listings WHERE images_json LIKE ? LIMIT 1").get(`%${trimmed}%`);
+      const escapedLike = trimmed.replace(/[\\%_]/g, '\\$&');
+      const refListings = db.prepare("SELECT 1 FROM listings WHERE images_json LIKE ? ESCAPE '\\' LIMIT 1").get(`%${escapedLike}%`);
       const refEvents = db.prepare('SELECT 1 FROM events WHERE cover_image = ? LIMIT 1').get(trimmed);
       const refArticles = db.prepare('SELECT 1 FROM articles WHERE cover_image = ? LIMIT 1').get(trimmed);
       const refUsers = db.prepare('SELECT 1 FROM users WHERE avatar_url = ? LIMIT 1').get(trimmed);
       if (refListings || refEvents || refArticles || refUsers) continue;
       const diskPath = path.resolve(UPLOADS_DIR, basename);
-      if (diskPath.startsWith(path.resolve(UPLOADS_DIR)) && fs.existsSync(diskPath)) {
+      const uploadsRoot = path.resolve(UPLOADS_DIR) + path.sep;
+      if (diskPath.startsWith(uploadsRoot) && fs.existsSync(diskPath)) {
         fs.unlinkSync(diskPath);
       }
     } catch {

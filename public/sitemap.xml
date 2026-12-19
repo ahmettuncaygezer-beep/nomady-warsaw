@@ -5,6 +5,9 @@
   <url><loc>https://thenomady.com/map</loc><changefreq>hourly</changefreq><priority>0.85</priority></url>
   <url><loc>https://thenomady.com/events</loc><changefreq>daily</changefreq><priority>0.8</priority></url>
   <url><loc>https://thenomady.com/journal</loc><changefreq>weekly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://thenomady.com/contact</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>
+  <url><loc>https://thenomady.com/how-it-works</loc><changefreq>weekly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://thenomady.com/sell</loc><changefreq>weekly</changefreq><priority>0.7</priority></url>
   <url><loc>https://thenomady.com/terms</loc><changefreq>monthly</changefreq><priority>0.4</priority></url>
   <url><loc>https://thenomady.com/privacy</loc><changefreq>monthly</changefreq><priority>0.4</priority></url>
   <url><loc>https://thenomady.com/cookies</loc><changefreq>monthly</changefreq><priority>0.3</priority></url>

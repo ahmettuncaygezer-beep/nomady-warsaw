@@ -46,11 +46,11 @@ async function run() {
   const s = await req('/api/site-settings');
   assert(
     s.status === 200 &&
-      s.data.districts.length === 18 &&
+      s.data.districts.length >= 18 &&
       s.data.hubs.length === 6 &&
       Boolean(s.data.settings?.legal_name) &&
       Boolean(s.data.settings?.dsa_email),
-    '18 Warsaw districts, 6 hubs & KSH/DSA corporate imprint required'
+    '18+ Warsaw districts (incl. Powiśle neighborhood), 6 hubs & KSH/DSA corporate imprint required'
   );
 
   console.log('2. Media checks (4 scene plates WebP/JPG & OG poster)...');
@@ -117,7 +117,7 @@ async function run() {
   });
   assert(unvOrder.status === 403 && unvOrder.data.code === 'VERIFICATION_REQUIRED', 'Unverified user must get 403 VERIFICATION_REQUIRED on POST /api/orders');
 
-  // Email OTP send & verify
+  // Email OTP send & verify — MUST stay verified=false until Phone SMS is ALSO verified (A2 strict compliance)
   const otpSend = await req('/api/auth/send-otp', { method: 'POST', headers: userAuth });
   assert(otpSend.status === 200 && otpSend.data.devCode, 'OTP send failed');
   const otpVer = await req('/api/auth/verify-otp', {
@@ -125,9 +125,30 @@ async function run() {
     headers: userAuth,
     body: JSON.stringify({ code: otpSend.data.devCode }),
   });
-  assert(otpVer.status === 200 && otpVer.data.user.verified && otpVer.data.user.email_verified, 'Email OTP verify failed');
+  assert(
+    otpVer.status === 200 && otpVer.data.user.email_verified && !otpVer.data.user.verified,
+    'Email OTP alone must verify email_verified without flipping full verified=true'
+  );
 
-  // Phone / SMS OTP send & verify flow (using throwaway account then cleaned up)
+  // Now verify SMS OTP on the same account -> both complete => verified=true
+  const testPhone = `+4850${String(Date.now()).slice(-7)}`;
+  const userSmsSend = await req('/api/auth/send-otp', {
+    method: 'POST',
+    headers: userAuth,
+    body: JSON.stringify({ channel: 'sms', phone: testPhone }),
+  });
+  assert(userSmsSend.status === 200 && userSmsSend.data.devCode, 'User SMS OTP send failed');
+  const userSmsVer = await req('/api/auth/verify-otp', {
+    method: 'POST',
+    headers: userAuth,
+    body: JSON.stringify({ channel: 'sms', phone: userSmsSend.data.phone, code: userSmsSend.data.devCode }),
+  });
+  assert(
+    userSmsVer.status === 200 && userSmsVer.data.user.email_verified && userSmsVer.data.user.phone_verified && userSmsVer.data.user.verified,
+    'Email + SMS OTP together must set verified=true'
+  );
+
+  // Phone / SMS OTP alone on throwaway account must NOT flip verified=true
   const smsEmail = `sms-${Date.now()}@thenomady.com`;
   const smsReg = await req('/api/auth/register', {
     method: 'POST',
@@ -146,7 +167,10 @@ async function run() {
     headers: smsAuth,
     body: JSON.stringify({ channel: 'sms', phone: '+48501234567', code: smsSend.data.devCode }),
   });
-  assert(smsVer.status === 200 && smsVer.data.user.verified && smsVer.data.user.phone_verified, 'SMS OTP verify failed');
+  assert(
+    smsVer.status === 200 && smsVer.data.user.phone_verified && !smsVer.data.user.verified,
+    'SMS OTP alone must verify phone_verified without flipping full verified=true'
+  );
   const smsDel = await req('/api/dashboard/account', {
     method: 'DELETE',
     headers: smsAuth,
@@ -384,6 +408,19 @@ async function run() {
   const uploadedDiskPath = path.resolve(uploadsDir, path.basename(cleanUpData.urls[0]));
   if (fs.existsSync(uploadedDiskPath)) fs.unlinkSync(uploadedDiskPath);
 
+  const tooFewPhotos = await req('/api/listings', {
+    method: 'POST',
+    headers: userAuth,
+    body: JSON.stringify({
+      title_en: 'Too Few Photos Lamp',
+      description_en: 'Should reject fewer than 3 photos.',
+      mode: 'buy',
+      price_pln: 120,
+      images: ['/media/products/prod_01.jpg', '/media/products/prod_02.jpg'],
+    }),
+  });
+  assert(tooFewPhotos.status === 400, `Listing with <3 photos must be rejected (400), got ${tooFewPhotos.status}`);
+
   const newL = await req('/api/listings', {
     method: 'POST',
     headers: userAuth,
@@ -401,6 +438,7 @@ async function run() {
       rent_daily_pln: 12,
       deposit_pln: 50,
       district: 'Mokotów',
+      images: ['/media/products/prod_01.jpg', '/media/products/prod_02.jpg', '/media/products/prod_03.jpg'],
     }),
   });
   assert(
@@ -470,6 +508,27 @@ async function run() {
     body: JSON.stringify({ listing_id: createdListingId }),
   });
   assert(wl.status === 200 && wl.data.saved === true, 'Wishlist toggle failed');
+
+  // Unconfirmed pending order cannot post a review (EU Omnibus A2 strict compliance)
+  const unconfRv = await req('/api/reviews', {
+    method: 'POST',
+    headers: alexAuth,
+    body: JSON.stringify({
+      target_type: 'listing',
+      target_id: createdListingId,
+      rating: 5,
+      comment: 'Trying before payment confirmation.',
+    }),
+  });
+  assert(unconfRv.status === 403, `Review before confirmed order must return 403, got ${unconfRv.status}`);
+
+  // Fund rental order via Demo Escrow so status becomes confirmed + held_in_escrow
+  const fundRent = await req('/api/payments/demo-pay', {
+    method: 'POST',
+    headers: alexAuth,
+    body: JSON.stringify({ order_ids: [rentOrderId] }),
+  });
+  assert(fundRent.status === 200 && fundRent.data.paid === true, 'Demo-pay funding rental order failed');
 
   const rv = await req('/api/reviews', {
     method: 'POST',
@@ -562,7 +621,19 @@ async function run() {
     body: JSON.stringify({ email: 'admin@thenomady.com', password: 'Admin123!' }),
   });
   assert(admLogin.status === 200 && admLogin.data.user.role === 'admin', 'Admin login failed');
-  const adminAuth = { Authorization: `Bearer ${admLogin.data.token}` };
+  const admSessLogin = await fetch(`${BASE}/api/admin/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'admin@thenomady.com', password: 'Admin123!' }),
+  });
+  assert(admSessLogin.status === 200, 'Admin isolated session login failed');
+  const adminSetCookie = admSessLogin.headers.get('set-cookie') || '';
+  const adminCookiePair = adminSetCookie.split(';')[0];
+  assert(adminCookiePair.startsWith('nomady_admin_token='), 'Missing nomady_admin_token cookie');
+  const adminAuth = {
+    Authorization: `Bearer ${admLogin.data.token}`,
+    Cookie: adminCookiePair,
+  };
 
   const selfDemote = await req(`/api/admin/users/${admLogin.data.user.id}`, {
     method: 'PATCH',
@@ -639,13 +710,20 @@ async function run() {
   const delL = await req(`/api/admin/listings/${createdListingId}`, { method: 'DELETE', headers: adminAuth });
   assert(delL.status === 409, `Deleting listing with existing order should return 409, got ${delL.status}`);
 
-  // Finalize/cancel the test order, then RODO Art. 17 self-service account deletion succeeds & cascades cleanly
-  const cancelOrd = await req(`/api/orders/${rentOrderId}/status`, {
+  // Finalize/cancel the funded test order via seller (refunds buyer), then RODO Art. 17 self-service account deletion succeeds
+  const buyerCancelBlocked = await req(`/api/orders/${rentOrderId}/status`, {
     method: 'PATCH',
     headers: alexAuth,
     body: JSON.stringify({ status: 'cancelled' }),
   });
-  assert(cancelOrd.status === 200, 'Cancelling test order failed');
+  assert(buyerCancelBlocked.status === 403, `Buyer must not cancel a confirmed/funded order directly (403), got ${buyerCancelBlocked.status}`);
+
+  const cancelOrd = await req(`/api/orders/${rentOrderId}/status`, {
+    method: 'PATCH',
+    headers: userAuth,
+    body: JSON.stringify({ status: 'cancelled' }),
+  });
+  assert(cancelOrd.status === 200 && cancelOrd.data.refunded === true, 'Seller cancelling funded test order failed');
 
   const selfDelete = await req('/api/dashboard/account', {
     method: 'DELETE',

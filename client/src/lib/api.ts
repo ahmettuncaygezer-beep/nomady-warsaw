@@ -15,7 +15,7 @@ export async function api<T = unknown>(url: string, options: RequestInit = {}): 
   if (!resp.ok) {
     const msg = typeof data === 'object' && data && 'error' in data ? String(data.error) : `Request failed (${resp.status})`;
     const code = typeof data === 'object' && data && 'code' in data ? String(data.code) : undefined;
-    throw Object.assign(new Error(msg), { code, status: resp.status });
+    throw Object.assign(new Error(msg), { code, status: resp.status, data });
   }
   return data as T;
 }

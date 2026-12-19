@@ -67,6 +67,37 @@ const NOMAD_STATUS_PL: Record<string, string> = {
   'Moving out soon': 'Wkrótce się wyprowadzam',
 };
 
+const STATUS_EN: Record<string, string> = {
+  buy: 'Buy',
+  rent: 'Rent',
+  both: 'Buy · Rent',
+  active: 'Active',
+  paused: 'Paused',
+  sold: 'Sold',
+  pending: 'Pending',
+  confirmed: 'Confirmed',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
+  disputed: '48h Claim',
+  going: 'Going',
+  attended: 'Attended',
+  awaiting_payment: 'Awaiting Payment',
+  awaiting_seller_approval: 'Awaiting Seller Approval',
+  held_in_escrow: 'Held in Escrow',
+  held_awaiting_seller_payout: 'Awaiting Seller Payout Setup',
+  released_to_seller: 'Paid to Seller',
+  disputed_held: 'Dispute · Funds Frozen',
+  partially_refunded: 'Partially Refunded',
+  refund_required: 'Refund Required',
+  awaiting_seller_onboarding: 'Awaiting Seller Setup',
+  pay_on_handover: 'Pay on Pickup',
+  cash_direct: 'Cash on Pickup',
+  not_funded: 'Not Funded',
+  frozen: 'Frozen',
+  released: 'Released',
+  refunded: 'Refunded',
+};
+
 const STATUS_PL: Record<string, string> = {
   buy: 'Kupno',
   rent: 'Wynajem',
@@ -81,6 +112,21 @@ const STATUS_PL: Record<string, string> = {
   disputed: 'Zgłoszenie 48h',
   going: 'Biorę udział',
   attended: 'Uczestniczył',
+  awaiting_payment: 'Oczekuje na płatność',
+  awaiting_seller_approval: 'Oczekuje na akceptację sprzedawcy',
+  held_in_escrow: 'Środki w depozycie Nomady',
+  held_awaiting_seller_payout: 'Czeka na konto sprzedawcy',
+  released_to_seller: 'Wypłacono sprzedawcy',
+  disputed_held: 'Spór · Środki zamrożone',
+  partially_refunded: 'Częściowy zwrot',
+  refund_required: 'Wymaga zwrotu',
+  awaiting_seller_onboarding: 'Czeka na konfigurację wypłat',
+  pay_on_handover: 'Płatność przy odbiorze',
+  cash_direct: 'Gotówka przy odbiorze',
+  not_funded: 'Nieopłacone',
+  frozen: 'Zamrożone',
+  released: 'Wypłacono',
+  refunded: 'Zwrócono',
 };
 
 const TAG_PL: Record<string, string> = {
@@ -151,7 +197,9 @@ export function translateNomadStatus(status: string, lang: Lang): string {
 }
 
 export function translateOrderOrListingStatus(status: string, lang: Lang): string {
-  return lang === 'pl' ? STATUS_PL[status.toLowerCase()] || status : status;
+  const key = String(status || '').toLowerCase();
+  if (lang === 'pl') return STATUS_PL[key] || status;
+  return STATUS_EN[key] || status;
 }
 
 export function translateTag(tag: string, lang: Lang): string {
@@ -211,9 +259,6 @@ export const dict = {
       admin: 'Admin Panel',
       signIn: 'Sign in',
       signOut: 'Sign out',
-      motionLabel: 'Motion Experience',
-      motionHiFi: 'Hi-Fi (Scroll Cinema)',
-      motionLoFi: 'Lo-Fi (Reduced Motion)',
       language: 'Language',
       currency: 'Currency',
       menuTitle: 'Navigate Nomady Warsaw',
@@ -222,7 +267,7 @@ export const dict = {
       startListing: 'Create a listing',
     },
     home: {
-      searchPlaceholder: 'Search desks, 4K monitors, bikes...',
+      searchPlaceholder: 'Search desks, monitors, bikes...',
       allDistricts: 'All 18 Districts',
       modeAll: 'All',
       modeBuy: 'Buy',
@@ -326,7 +371,7 @@ export const dict = {
       subtitle: 'Connect offline at rooftop vinyl nights, Sunday gear swaps, and morning coffee sprints.',
       hostEvent: 'Host an Event',
       going: 'Going',
-      rsvpNow: 'RSVP Free / Join',
+      rsvpNow: 'Reserve Spot',
       cancelRsvp: 'Cancel RSVP',
       spotsLeft: 'spots left',
       attendees: 'Nomads Attending',
@@ -368,6 +413,8 @@ export const dict = {
       welcomeBack: 'Welcome to Nomady Warsaw',
       subtitle: 'Sign in to buy, rent, message sellers, RSVP to events & share your live Warsaw pin.',
       continueGoogle: 'Continue with Google',
+      signInGoogle: 'Sign in with Google',
+      signUpGoogle: 'Sign up with Google',
       orEmail: 'or with email',
       loginTab: 'Sign In',
       registerTab: 'Create Account',
@@ -419,9 +466,6 @@ export const dict = {
       admin: 'Panel Admina',
       signIn: 'Zaloguj się',
       signOut: 'Wyloguj',
-      motionLabel: 'Tryb animacji',
-      motionHiFi: 'Hi-Fi (Kino Scroll)',
-      motionLoFi: 'Lo-Fi (Ograniczony ruch)',
       language: 'Język',
       currency: 'Waluta',
       menuTitle: 'Nawigacja Nomady Warszawa',
@@ -430,7 +474,7 @@ export const dict = {
       startListing: 'Dodaj ogłoszenie',
     },
     home: {
-      searchPlaceholder: 'Szukaj biurek, monitorów 4K, rowerów...',
+      searchPlaceholder: 'Szukaj biurek, monitorów...',
       allDistricts: 'Wszystkie 18 dzielnic',
       modeAll: 'Wszystko',
       modeBuy: 'Kup',
@@ -530,11 +574,11 @@ export const dict = {
       viewListing: 'Zobacz ofertę',
     },
     events: {
-      title: 'Wydarzenia i spotkania w Warszawie',
+      title: 'Wydarzenia w Warszawie',
       subtitle: 'Poznaj społeczność na dachach Śródmieścia, niedzielnych wymianach i porannej kawie.',
       hostEvent: 'Zorganizuj wydarzenie',
       going: 'Biorę udział',
-      rsvpNow: 'Dołącz bezpłatnie / RSVP',
+      rsvpNow: 'Dołącz / RSVP',
       cancelRsvp: 'Anuluj udział',
       spotsLeft: 'wolnych miejsc',
       attendees: 'Uczestnicy',
@@ -576,6 +620,8 @@ export const dict = {
       welcomeBack: 'Witamy w Nomady Warszawa',
       subtitle: 'Zaloguj się, aby kupować, wynajmować, pisać wiadomości i udostępniać pinezkę w Warszawie.',
       continueGoogle: 'Kontynuuj przez Google',
+      signInGoogle: 'Zaloguj się przez Google',
+      signUpGoogle: 'Zarejestruj się przez Google',
       orEmail: 'lub przez e-mail',
       loginTab: 'Logowanie',
       registerTab: 'Rejestracja',

@@ -3,8 +3,9 @@ import { db, getSetting } from '../db.mjs';
 import { requireAuth, sanitizeUser, verifyPassword, clearAuthCookie, getLockRemainingMs, recordAuthFailure, clearAuthFailures } from '../auth.mjs';
 import { DEFAULT_SITE_SETTINGS, WARSAW_DISTRICTS } from '../constants.mjs';
 import { hydrateListing } from './listings.mjs';
-import { cleanupUnreferencedUploads, clipText, isSafeMediaUrl } from '../security.mjs';
+import { cleanupUnreferencedUploads, clipText, isSafeOAuthAvatarUrl } from '../security.mjs';
 import { enforceTextSafety, logModerationEvent, validateDisplayName } from '../moderation.mjs';
+import { getSellerPayoutSummary } from '../payments.mjs';
 
 const router = express.Router();
 
@@ -79,6 +80,13 @@ router.get('/', requireAuth, (req, res) => {
     WHERE o.buyer_id = ? AND o.status != 'cancelled'
   `).get(uid).saved;
 
+  const sellerPayoutSummary = getSellerPayoutSummary(uid);
+  const heldAsBuyerPln = Math.round(
+    boughtOrRented
+      .filter((o) => ['held_in_escrow', 'disputed_held'].includes(o.payment_status))
+      .reduce((acc, o) => acc + Number(o.total_pln || 0), 0) * 100
+  ) / 100;
+
   res.json({
     user,
     visitedCities,
@@ -89,6 +97,10 @@ router.get('/', requireAuth, (req, res) => {
     wishlist,
     reviewsReceived,
     reviewsGiven,
+    escrowSummary: {
+      ...sellerPayoutSummary,
+      held_as_buyer_pln: heldAsBuyerPln,
+    },
     stats: {
       citiesCount: visitedCities.length,
       boughtCount: boughtOrRented.length,
@@ -118,7 +130,7 @@ router.patch('/location', requireAuth, (req, res) => {
     SET location_shared = ?, current_city = 'Warsaw', current_district = ?,
         current_lat = ?, current_lng = ?, location_status = ?, location_updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
-  `).run(shared, district, lat, lng, statusText, req.user.id);
+  `).run(shared, dObj.name, lat, lng, statusText, req.user.id);
 
   const updated = sanitizeUser(db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id));
   res.json({ user: updated });
@@ -156,38 +168,53 @@ router.patch('/profile', requireAuth, (req, res) => {
   if (b.avatar_url !== undefined) {
     if (b.avatar_url === '' || b.avatar_url === null) {
       avatar_url = '';
-    } else if (isSafeMediaUrl(b.avatar_url)) {
+    } else if (isSafeOAuthAvatarUrl(b.avatar_url)) {
       avatar_url = b.avatar_url.trim();
     } else {
       return res.status(400).json({ error: 'Invalid avatar URL.' });
     }
   }
+  const prevAvatar = req.user.avatar_url;
   db.prepare('UPDATE users SET name = ?, bio = ?, home_city = ?, avatar_url = ? WHERE id = ?')
     .run(name, bio, home_city, avatar_url, req.user.id);
+  if (prevAvatar && prevAvatar !== avatar_url) {
+    cleanupUnreferencedUploads([prevAvatar]);
+  }
   const updated = sanitizeUser(db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id));
   res.json({ user: updated });
 });
 
 router.post('/cities', requireAuth, (req, res) => {
   const { city, country, visited_from, visited_to, note, lat, lng } = req.body || {};
-  if (!city || !country) return res.status(400).json({ error: 'City and country are required.' });
+  const cleanCity = clipText(city || '', 80);
+  const cleanCountry = clipText(country || '', 80);
+  const cleanFrom = clipText(visited_from || '', 30);
+  const cleanTo = clipText(visited_to || '', 30);
+  const cleanNote = clipText(note || '', 240);
+  if (!cleanCity || !cleanCountry) return res.status(400).json({ error: 'City and country are required.' });
   const cityTextCheck = enforceTextSafety(
     req,
-    { city, country, note: note || '' },
+    { city: cleanCity, country: cleanCountry, visited_from: cleanFrom, visited_to: cleanTo, note: cleanNote },
     { actionType: 'visited_city', checkPhone: true }
   );
   if (!cityTextCheck.ok) {
     return res.status(cityTextCheck.status).json({ error: cityTextCheck.error, code: cityTextCheck.code });
   }
+  const latVal = Number.isFinite(Number(lat)) && Math.abs(Number(lat)) <= 90 ? Number(lat) : 52.2297;
+  const lngVal = Number.isFinite(Number(lng)) && Math.abs(Number(lng)) <= 180 ? Number(lng) : 21.0122;
   const info = db.prepare(`
     INSERT INTO user_visited_cities (user_id, city, country, lat, lng, visited_from, visited_to, note)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(req.user.id, String(city).trim(), String(country).trim(), Number(lat) || 52.2297, Number(lng) || 21.0122, visited_from || '', visited_to || '', note || '');
+  `).run(req.user.id, cleanCity, cleanCountry, latVal, lngVal, cleanFrom, cleanTo, cleanNote);
   res.status(201).json({ city: db.prepare('SELECT * FROM user_visited_cities WHERE id = ?').get(info.lastInsertRowid) });
 });
 
 router.delete('/cities/:id', requireAuth, (req, res) => {
-  db.prepare('DELETE FROM user_visited_cities WHERE id = ? AND user_id = ?').run(Number(req.params.id), req.user.id);
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ error: 'Invalid city ID.' });
+  }
+  db.prepare('DELETE FROM user_visited_cities WHERE id = ? AND user_id = ?').run(id, req.user.id);
   res.json({ ok: true });
 });
 
@@ -226,6 +253,14 @@ router.get('/export', requireAuth, (req, res) => {
   const articleComments = db.prepare('SELECT id, article_id, content, created_at FROM article_comments WHERE user_id = ? ORDER BY created_at DESC').all(uid);
   const reportsFiled = db.prepare('SELECT id, target_type, target_id, reason, status, created_at FROM reports WHERE reporter_id = ? ORDER BY created_at DESC').all(uid);
   const dsaNotices = db.prepare('SELECT id, target_type, target_id, target_url, category, reason, status, created_at FROM dsa_notices WHERE reporter_user_id = ? ORDER BY created_at DESC').all(uid);
+  const escrowLedger = db.prepare(`
+    SELECT el.id, el.order_id, el.order_code, el.event_type, el.amount_pln, el.currency, el.provider, el.note, el.created_at
+    FROM escrow_ledger el
+    JOIN orders o ON o.id = el.order_id
+    WHERE o.buyer_id = ? OR o.seller_id = ?
+    ORDER BY el.id DESC
+  `).all(uid, uid);
+  const contactMessages = db.prepare('SELECT id, topic, message, status, created_at FROM contact_messages WHERE user_id = ? ORDER BY created_at DESC').all(uid);
 
   const cfg = { ...DEFAULT_SITE_SETTINGS, ...getSetting('site_config', DEFAULT_SITE_SETTINGS) };
   res.setHeader('Content-Disposition', 'attachment; filename="nomady-rodo-data.json"');
@@ -237,6 +272,7 @@ router.get('/export', requireAuth, (req, res) => {
     visited_cities: visitedCities,
     listings,
     orders,
+    escrow_ledger: escrowLedger,
     events,
     messages_sent: messagesSent,
     messages_received: messagesReceived,
@@ -245,6 +281,7 @@ router.get('/export', requireAuth, (req, res) => {
     article_comments: articleComments,
     reports_filed: reportsFiled,
     dsa_notices: dsaNotices,
+    contact_messages: contactMessages,
   });
 });
 
@@ -264,6 +301,12 @@ router.delete('/account', requireAuth, (req, res) => {
       return res.status(401).json({ error: 'Current password is required to delete your account.' });
     }
     clearAuthFailures(lockKey);
+  } else {
+    const confirmEmail = String(req.body?.confirm_email || '').trim().toLowerCase();
+    const confirmDelete = req.body?.confirm_delete === true;
+    if (!confirmDelete && confirmEmail !== String(row.email || '').toLowerCase()) {
+      return res.status(400).json({ error: 'Please confirm account deletion by entering your account email or checking confirm_delete.' });
+    }
   }
 
   if (row.role === 'admin') {
@@ -274,10 +317,17 @@ router.delete('/account', requireAuth, (req, res) => {
   }
 
   const openOrders = db
-    .prepare("SELECT COUNT(*) AS cnt FROM orders WHERE (buyer_id = ? OR seller_id = ?) AND status IN ('pending', 'confirmed', 'active')")
+    .prepare(`
+      SELECT COUNT(*) AS cnt FROM orders
+      WHERE (buyer_id = ? OR seller_id = ?)
+        AND (
+          status IN ('pending', 'confirmed', 'active', 'disputed')
+          OR payment_status IN ('held_in_escrow', 'held_awaiting_seller_payout', 'disputed_held', 'partially_refunded', 'refund_required')
+        )
+    `)
     .get(uid, uid).cnt;
   if (openOrders > 0) {
-    return res.status(409).json({ error: 'Please complete or cancel your active orders before deleting your account.' });
+    return res.status(409).json({ error: 'Please resolve all open, disputed, or escrow-held orders before deleting your account.' });
   }
 
   const userListingImgs = db.prepare('SELECT images_json FROM listings WHERE seller_id = ?').all(uid);
@@ -292,7 +342,7 @@ router.delete('/account', requireAuth, (req, res) => {
   try {
     db.exec('BEGIN IMMEDIATE;');
     txOpen = true;
-    db.prepare('DELETE FROM auth_codes WHERE target_key = ? OR target_key = ?').run(String(uid), row.email);
+    db.prepare("DELETE FROM auth_codes WHERE target_key = ? OR target_key = ? OR target_key LIKE ?").run(String(uid), row.email, `${uid}:%`);
     db.prepare("DELETE FROM votes WHERE target_type = 'review' AND target_id IN (SELECT id FROM reviews WHERE author_id = ?)").run(uid);
     db.prepare("DELETE FROM votes WHERE target_type = 'listing' AND target_id IN (SELECT id FROM listings WHERE seller_id = ?)").run(uid);
     db.prepare("DELETE FROM reviews WHERE target_type = 'listing' AND target_id IN (SELECT id FROM listings WHERE seller_id = ?)").run(uid);

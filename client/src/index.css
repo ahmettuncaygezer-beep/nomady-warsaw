@@ -119,3 +119,14 @@ body {
     mask-image: none;
   }
 }
+
+.tablet-scroll-fade {
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 32px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 32px), transparent 100%);
+}
+@media (min-width: 1280px) {
+  .tablet-scroll-fade {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}

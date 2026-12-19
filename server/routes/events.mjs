@@ -100,13 +100,19 @@ router.get('/:id', optionalAuth, (req, res) => {
 
   let userRsvp = null;
   let voted = false;
+  let canReview = false;
   if (req.user) {
     userRsvp = db.prepare('SELECT ticket_code, status FROM event_rsvps WHERE event_id = ? AND user_id = ?').get(id, req.user.id) || null;
     voted = Boolean(db.prepare("SELECT 1 FROM votes WHERE user_id = ? AND target_type = 'event' AND target_id = ?").get(req.user.id, id));
+    const alreadyReviewed = Boolean(
+      db.prepare("SELECT 1 FROM reviews WHERE author_id = ? AND target_type = 'event' AND target_id = ? LIMIT 1").get(req.user.id, id)
+    );
+    canReview = Boolean(userRsvp && req.user.id !== ev.organizer_id && !alreadyReviewed);
   }
 
   res.json({
     event: { ...ev, rsvp_count: attendees.length, user_rsvp: userRsvp, voted },
+    can_review: canReview,
     attendees: req.user ? attendees : [],
     reviews,
   });
@@ -121,10 +127,15 @@ router.post('/', requireVerified, (req, res) => {
     const description_pl = clipText(b.description_pl || description_en, 3000);
     const category = clipText(b.category || 'Social Mixer', 60);
     const district = clipText(b.district || 'Śródmieście', 60);
+    if (!WARSAW_DISTRICTS.some((d) => d.name === district)) {
+      return res.status(400).json({ error: 'Invalid Warsaw district.' });
+    }
     const venue = clipText(b.venue || 'Warsaw Nomad Hub', 120);
     const address = clipText(b.address || `${district}, Warsaw`, 180);
-    const start_at = clipText(b.start_at || '2026-12-27T18:30:00', 40);
-    const end_at = clipText(b.end_at || '2026-12-27T22:00:00', 40);
+    const defaultStart = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const defaultEnd = new Date(defaultStart.getTime() + 3 * 60 * 60 * 1000);
+    const start_at = clipText(b.start_at || defaultStart.toISOString().slice(0, 19), 40);
+    const end_at = clipText(b.end_at || defaultEnd.toISOString().slice(0, 19), 40);
     const startDate = new Date(start_at);
     const endDate = new Date(end_at);
     if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime()) || endDate <= startDate) {
@@ -165,7 +176,7 @@ router.post('/', requireVerified, (req, res) => {
       start_at, end_at, capacity, price_pln, cover_image
     );
 
-    const ticketCode = `NMD-EV-${crypto.randomInt(1000, 9999)}`;
+    const ticketCode = `NMD-EV-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
     db.prepare('INSERT INTO event_rsvps (event_id, user_id, status, ticket_code) VALUES (?, ?, ?, ?)')
       .run(info.lastInsertRowid, req.user.id, 'going', ticketCode);
 
@@ -181,32 +192,61 @@ router.post('/:id/rsvp', requireAuth, (req, res) => {
   if (!Number.isInteger(id) || id <= 0) {
     return res.status(400).json({ error: 'Invalid event ID.' });
   }
-  const ev = db.prepare('SELECT * FROM events WHERE id = ?').get(id);
-  if (!ev) return res.status(404).json({ error: 'Event not found.' });
+  let txOpen = false;
+  try {
+    db.exec('BEGIN IMMEDIATE;');
+    txOpen = true;
+    const ev = db.prepare('SELECT * FROM events WHERE id = ?').get(id);
+    if (!ev) {
+      db.exec('ROLLBACK;');
+      txOpen = false;
+      return res.status(404).json({ error: 'Event not found.' });
+    }
 
-  const existing = db.prepare('SELECT * FROM event_rsvps WHERE event_id = ? AND user_id = ?').get(id, req.user.id);
-  if (existing) {
-    db.prepare('DELETE FROM event_rsvps WHERE event_id = ? AND user_id = ?').run(id, req.user.id);
-    const cnt = db.prepare('SELECT COUNT(*) AS cnt FROM event_rsvps WHERE event_id = ?').get(id).cnt;
-    return res.json({ going: false, rsvp_count: cnt, ticket_code: null });
-  }
-  if (ev.status !== 'active') {
-    return res.status(409).json({ error: 'This event is no longer open for RSVPs.' });
-  }
-  if (new Date(ev.start_at) < new Date()) {
-    return res.status(409).json({ error: 'This event has already taken place.' });
-  }
+    const existing = db.prepare('SELECT * FROM event_rsvps WHERE event_id = ? AND user_id = ?').get(id, req.user.id);
+    if (existing) {
+      db.prepare('DELETE FROM event_rsvps WHERE event_id = ? AND user_id = ?').run(id, req.user.id);
+      const cnt = db.prepare('SELECT COUNT(*) AS cnt FROM event_rsvps WHERE event_id = ?').get(id).cnt;
+      db.exec('COMMIT;');
+      txOpen = false;
+      return res.json({ going: false, rsvp_count: cnt, ticket_code: null });
+    }
+    if (ev.status !== 'active') {
+      db.exec('ROLLBACK;');
+      txOpen = false;
+      return res.status(409).json({ error: 'This event is no longer open for RSVPs.' });
+    }
+    // Interpret naive timestamps in Europe/Warsaw context by falling back to Warsaw today/now comparison
+    const warsawNowIso = new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Warsaw' }).replace(' ', 'T');
+    const eventStart = String(ev.start_at || '');
+    const isPast = /[Z+-]\d{2}:?\d{2}$/.test(eventStart)
+      ? new Date(eventStart).getTime() < Date.now()
+      : eventStart.slice(0, 19) < warsawNowIso;
+    if (isPast) {
+      db.exec('ROLLBACK;');
+      txOpen = false;
+      return res.status(409).json({ error: 'This event has already taken place.' });
+    }
 
-  const cntBefore = db.prepare('SELECT COUNT(*) AS cnt FROM event_rsvps WHERE event_id = ?').get(id).cnt;
-  if (cntBefore >= ev.capacity) {
-    return res.status(409).json({ error: 'Event has reached capacity.' });
+    const cntBefore = db.prepare('SELECT COUNT(*) AS cnt FROM event_rsvps WHERE event_id = ?').get(id).cnt;
+    if (cntBefore >= ev.capacity) {
+      db.exec('ROLLBACK;');
+      txOpen = false;
+      return res.status(409).json({ error: 'Event has reached capacity.' });
+    }
+
+    const ticketCode = `NMD-${id}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+    db.prepare('INSERT INTO event_rsvps (event_id, user_id, status, ticket_code) VALUES (?, ?, ?, ?)')
+      .run(id, req.user.id, 'going', ticketCode);
+    db.exec('COMMIT;');
+    txOpen = false;
+    res.json({ going: true, rsvp_count: cntBefore + 1, ticket_code: ticketCode });
+  } catch (err) {
+    if (txOpen) {
+      try { db.exec('ROLLBACK;'); } catch { /* ignore */ }
+    }
+    res.status(500).json({ error: err.message });
   }
-
-  const ticketCode = `NMD-${id}-${crypto.randomInt(1000, 9999)}`;
-  db.prepare('INSERT INTO event_rsvps (event_id, user_id, status, ticket_code) VALUES (?, ?, ?, ?)')
-    .run(id, req.user.id, 'going', ticketCode);
-
-  res.json({ going: true, rsvp_count: cntBefore + 1, ticket_code: ticketCode });
 });
 
 router.patch('/:id', requireAuth, (req, res) => {
@@ -239,6 +279,16 @@ router.patch('/:id', requireAuth, (req, res) => {
     }
     if (b.cover_image !== undefined && !isSafeMediaUrl(b.cover_image)) {
       return res.status(400).json({ error: 'Invalid cover image URL.' });
+    }
+    if (b.district !== undefined && !WARSAW_DISTRICTS.some((d) => d.name === clipText(b.district, 60))) {
+      return res.status(400).json({ error: 'Invalid Warsaw district.' });
+    }
+    if (b.start_at !== undefined || b.end_at !== undefined) {
+      const nextStart = new Date(clipText(b.start_at ?? existing.start_at, 40));
+      const nextEnd = new Date(clipText(b.end_at ?? existing.end_at, 40));
+      if (Number.isNaN(nextStart.getTime()) || Number.isNaN(nextEnd.getTime()) || nextEnd <= nextStart) {
+        return res.status(400).json({ error: 'Valid event start and end dates are required (end must be after start).' });
+      }
     }
 
     const fields = [];

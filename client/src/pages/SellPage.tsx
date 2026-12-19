@@ -77,7 +77,12 @@ const CONDITION_CARDS = [
 
 const QUICK_BRANDS = ['IKEA', 'Apple', 'LG', 'Dell', 'Decathlon', 'Bosch', 'Xiaomi'];
 
-const PURCHASE_YEARS = ['2026', '2025', '2024', '2023', '2022', '2021', '2020', '2019 or earlier', 'Unknown'];
+const CUR_YEAR = new Date().getFullYear();
+const PURCHASE_YEARS = [
+  ...Array.from({ length: 8 }, (_, i) => String(CUR_YEAR - i)),
+  `${CUR_YEAR - 8} or earlier`,
+  'Unknown',
+];
 
 const QUICK_DETAIL_CHIPS = [
   { en: 'Original box included', pl: 'Oryginalne pudełko w zestawie' },
@@ -87,7 +92,8 @@ const QUICK_DETAIL_CHIPS = [
 ];
 
 export const SellPage: React.FC = () => {
-  const { user, lang, currency, siteSettings, districts, hubs, openAuthThen, openVerifiedThen, setVerifyModalOpen, notify, t } = useApp();
+  const { user, refreshMe, lang, currency, siteSettings, paymentConfig, districts, hubs, openAuthThen, openVerifiedThen, setVerifyModalOpen, notify, t } = useApp();
+  const [connectingPayout, setConnectingPayout] = useState(false);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const editId = Number(searchParams.get('edit')) || null;
@@ -112,10 +118,11 @@ export const SellPage: React.FC = () => {
   const [defectsNote, setDefectsNote] = useState('');
   const [noDefects, setNoDefects] = useState(true);
 
-  const [pricePln, setPricePln] = useState('390');
-  const [retailPln, setRetailPln] = useState('890');
-  const [rentDailyPln, setRentDailyPln] = useState('18');
-  const [depositPln, setDepositPln] = useState('150');
+  const [pricePln, setPricePln] = useState(editId ? '0' : '');
+  const [retailPln, setRetailPln] = useState('');
+  const [rentDailyPln, setRentDailyPln] = useState('');
+  const [depositPln, setDepositPln] = useState('');
+  const [existingTags, setExistingTags] = useState<string[]>([]);
   const [instantBook, setInstantBook] = useState(true);
 
   const [district, setDistrict] = useState('Mokotów');
@@ -172,6 +179,7 @@ export const SellPage: React.FC = () => {
         setFitsInMetro(Boolean(l.fits_in_metro));
         setCoords([l.lat || 52.2035, l.lng || 21.0124]);
         setImages(Array.isArray(l.images) ? l.images : []);
+        setExistingTags(Array.isArray(l.tags) ? l.tags.filter((t) => t !== 'Fits in Metro') : []);
       })
       .catch((err) => notify((err as Error).message, 'err'))
       .finally(() => setLoadingEdit(false));
@@ -179,6 +187,10 @@ export const SellPage: React.FC = () => {
 
   const handleUploadFiles = async (files: FileList | null) => {
     if (!files || !files.length) return;
+    if (images.length >= 8) {
+      notify(lang === 'pl' ? 'Maksymalnie 8 zdjęć na ogłoszenie.' : 'Maximum 8 photos per listing.', 'err');
+      return;
+    }
     const { valid, error } = validatePhotoFiles(files, lang);
     if (error) notify(error, 'err');
     if (!valid.length) return;
@@ -187,7 +199,7 @@ export const SellPage: React.FC = () => {
       setUploading(true);
       try {
         const fd = new FormData();
-        valid.slice(0, Math.max(1, 8 - images.length)).forEach((f) => fd.append('files', f));
+        valid.slice(0, 8 - images.length).forEach((f) => fd.append('files', f));
         const res = await api<{ urls: string[] }>('/api/upload', { method: 'POST', body: fd });
         setImages((prev) => [...prev, ...(res.urls || [])].slice(0, 8));
         notify(lang === 'pl' ? 'Zdjęcia wgrane!' : 'Photos uploaded!');
@@ -265,12 +277,16 @@ export const SellPage: React.FC = () => {
 
   const handlePublish = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!images.length) {
+    if (uploading) {
+      notify(lang === 'pl' ? 'Poczekaj aż zdjęcia się prześlą.' : 'Please wait for photos to finish uploading.', 'info');
+      return;
+    }
+    if (images.length < 3) {
       setStep(1);
       notify(
         lang === 'pl'
-          ? 'Dodaj przynajmniej 1 własne zdjęcie przedmiotu w Kroku 1.'
-          : 'Please upload at least 1 real photo of your item in Step 1.',
+          ? 'Zgodnie z Regulaminem dodaj minimum 3 wyraźne zdjęcia przedmiotu w Kroku 1.'
+          : 'Per Terms Section VII, please upload at least 3 clear photos of your item in Step 1.',
         'err'
       );
       return;
@@ -318,9 +334,9 @@ export const SellPage: React.FC = () => {
             dimensions: dimensions.trim(),
             purchase_year: purchaseYear,
             defects_note: noDefects ? '' : defectsNote.trim(),
-            price_pln: Number(pricePln) || 0,
+            price_pln: mode === 'rent' ? 0 : Number(pricePln) || 0,
             retail_price_pln: Number(retailPln) || 0,
-            rent_daily_pln: mode === 'rent' || mode === 'both' ? Number(rentDailyPln) || 15 : 0,
+            rent_daily_pln: mode === 'rent' || mode === 'both' ? Number(rentDailyPln) || 0 : 0,
             deposit_pln: mode === 'rent' || mode === 'both' ? Number(depositPln) || 0 : 0,
             instant_book: instantBook,
             district,
@@ -329,7 +345,7 @@ export const SellPage: React.FC = () => {
             lng: coords[1],
             fits_in_metro: fitsInMetro,
             images,
-            tags: fitsInMetro ? ['Fits in Metro'] : [],
+            tags: [...new Set([...existingTags, ...(fitsInMetro ? ['Fits in Metro'] : [])])].slice(0, 10),
           };
           const res = editId
             ? await api<{ listing: Listing }>(`/api/listings/${editId}`, {
@@ -352,9 +368,9 @@ export const SellPage: React.FC = () => {
           setSubmitting(false);
         }
       },
-      lang === 'pl'
-        ? 'Aby publikować i sprzedawać przedmioty, zweryfikuj swoje konto przez e-mail lub SMS.'
-        : 'Verified members (Email or SMS) can list and sell items on Nomady Warsaw.'
+        lang === 'pl'
+          ? 'Aby publikować i sprzedawać przedmioty, zweryfikuj adres e-mail oraz telefon SMS.'
+          : 'Email and SMS verification are required to list and sell items on Nomady Warsaw.'
     );
   };
 
@@ -362,7 +378,7 @@ export const SellPage: React.FC = () => {
     { id: 1 as const, en: 'Mode & Photos', pl: 'Tryb i zdjęcia' },
     { id: 2 as const, en: 'Item & Condition', pl: 'Opis i stan' },
     { id: 3 as const, en: 'Pricing & Status', pl: 'Cena i status' },
-    { id: 4 as const, en: 'Pickup & Publish', pl: 'Odbiór i publikacja' },
+    { id: 4 as const, en: 'Pickup & Publish', pl: 'Publikacja' },
   ];
 
   const isBulkyCategory = ['Furniture', 'Bedroom & Sleep', 'Mobility', 'Study & Office'].includes(category);
@@ -374,7 +390,7 @@ export const SellPage: React.FC = () => {
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 sm:gap-4">
           <div>
             <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-[0.2em] text-nomad-green">
-              <Sparkles className="w-3.5 h-3.5" /> WARSAW STUDIO
+              <Sparkles className="w-3.5 h-3.5" /> {lang === 'pl' ? 'STUDIO WARSZAWA' : 'WARSAW STUDIO'}
             </span>
             <h1 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight mt-1">
               {editId ? (lang === 'pl' ? 'Edytuj ogłoszenie' : 'Edit Listing') : t.nav.sellRent}
@@ -420,7 +436,7 @@ export const SellPage: React.FC = () => {
             <button
               type="button"
               onClick={() => openAuthThen()}
-              className="px-5 py-2.5 rounded-full bg-ink-primary text-white text-xs font-bold shrink-0 self-start sm:self-auto"
+              className="px-5 py-2.5 rounded-full bg-nomad-green hover:bg-nomad-greenDark text-white text-xs font-bold shrink-0 self-start sm:self-auto shadow-sm transition"
             >
               {t.nav.signIn}
             </button>
@@ -433,12 +449,12 @@ export const SellPage: React.FC = () => {
               <ShieldAlert className="w-5 h-5 text-nomad-amber shrink-0 mt-0.5" />
               <div className="space-y-0.5">
                 <div className="text-xs font-extrabold uppercase tracking-wider text-amber-950">
-                  {lang === 'pl' ? 'Odblokuj sprzedaż i zakupy (E-mail lub SMS)' : 'Verify via Email or SMS to Publish'}
+                  {lang === 'pl' ? 'Odblokuj sprzedaż i zakupy (E-mail + SMS)' : 'Verify Email & SMS to Publish'}
                 </div>
                 <p className="text-xs text-amber-900 leading-relaxed">
                   {lang === 'pl'
-                    ? 'Tylko zweryfikowani użytkownicy mogą publikować ogłoszenia i kupować. Potwierdzenie zajmuje 30 sekund.'
-                    : 'Only verified members can publish listings, sell, buy or rent items. Instant 6-digit email or SMS verification.'}
+                    ? 'Tylko użytkownicy z potwierdzonym e-mailem i numerem telefonu (SMS) mogą publikować ogłoszenia i kupować.'
+                    : 'Both email and mobile SMS verification are required to publish listings, sell, buy or rent items.'}
                 </p>
               </div>
             </div>
@@ -448,13 +464,14 @@ export const SellPage: React.FC = () => {
                 setVerifyModalOpen(
                   true,
                   lang === 'pl'
-                    ? 'Zweryfikuj konto kodem e-mail lub SMS, aby opublikować ofertę.'
-                    : 'Confirm via Email or SMS code to publish listings and sell on Nomady.'
+                    ? 'Zweryfikuj e-mail oraz telefon SMS, aby opublikować ofertę.'
+                    : 'Confirm both Email and SMS codes to publish listings and sell on Nomady.',
+                  user.email_verified && !user.phone_verified ? 'sms' : 'email'
                 )
               }
               className="px-5 py-2.5 rounded-full bg-nomad-green hover:bg-nomad-greenDark text-white text-xs font-bold shrink-0 shadow-sm self-start sm:self-auto transition"
             >
-              {lang === 'pl' ? 'Zweryfikuj teraz →' : 'Verify via Email / SMS →'}
+              {lang === 'pl' ? 'Zweryfikuj teraz →' : 'Verify Email & SMS →'}
             </button>
           </div>
         )}
@@ -477,18 +494,18 @@ export const SellPage: React.FC = () => {
                 onClick={() => setStep(s.id)}
                 className={`p-2.5 sm:p-3 rounded-2xl border text-left transition flex items-center gap-2 sm:gap-2.5 ${
                   active
-                    ? 'bg-ink-primary text-white border-ink-primary shadow-md'
+                    ? 'bg-nomad-greenSoft text-nomad-greenDark border-nomad-green ring-1 ring-nomad-green/20 shadow-sm'
                     : passed
-                      ? 'bg-emerald-50/70 border-nomad-emerald/45 text-ink-primary hover:border-nomad-emerald'
-                      : 'bg-white border-surface-border text-ink-secondary hover:border-ink-primary/30'
+                      ? 'bg-white border-nomad-emerald/40 text-ink-primary hover:border-nomad-emerald'
+                      : 'bg-white border-surface-border text-ink-secondary hover:border-nomad-green/40'
                 }`}
               >
                 <span
                   className={`w-6 h-6 rounded-full text-[11px] font-extrabold flex items-center justify-center shrink-0 ${
                     active
-                      ? 'bg-nomad-green text-white'
+                      ? 'bg-nomad-green text-white shadow-sm'
                       : passed
-                        ? 'bg-nomad-emerald text-white'
+                        ? 'bg-nomad-emerald/15 text-nomad-emerald'
                         : 'bg-surface-muted text-ink-secondary'
                   }`}
                 >
@@ -552,13 +569,13 @@ export const SellPage: React.FC = () => {
                           onClick={() => setMode(opt.id)}
                           className={`p-4 rounded-2xl border text-left transition flex items-start gap-3 ${
                             sel
-                              ? 'bg-ink-primary text-white border-ink-primary shadow-sm'
-                              : 'bg-surface-bg border-surface-border hover:border-ink-primary/40'
+                              ? 'bg-nomad-greenSoft text-nomad-greenDark border-nomad-green ring-1 ring-nomad-green/20 shadow-sm'
+                              : 'bg-surface-bg border-surface-border hover:border-nomad-green/40 hover:bg-white'
                           }`}
                         >
                           <div
                             className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                              sel ? 'bg-nomad-green text-white' : 'bg-white text-ink-primary border border-surface-border'
+                              sel ? 'bg-nomad-green text-white shadow-sm' : 'bg-white text-ink-primary border border-surface-border'
                             }`}
                           >
                             <Icon className="w-5 h-5" />
@@ -567,7 +584,7 @@ export const SellPage: React.FC = () => {
                             <div className="font-display font-bold text-sm">
                               {lang === 'pl' ? opt.titlePl : opt.titleEn}
                             </div>
-                            <div className={`text-[11px] mt-0.5 ${sel ? 'text-white/75' : 'text-ink-muted'}`}>
+                            <div className={`text-[11px] mt-0.5 ${sel ? 'text-nomad-greenDark/80' : 'text-ink-muted'}`}>
                               {lang === 'pl' ? opt.descPl : opt.descEn}
                             </div>
                           </div>
@@ -583,7 +600,7 @@ export const SellPage: React.FC = () => {
                     <div>
                       <h3 className="font-display text-lg font-extrabold flex items-center gap-2">
                         <Camera className="w-4 h-4 text-nomad-green" />
-                        {lang === 'pl' ? 'Zdjęcia przedmiotu (zalecane min. 3)' : 'Real Photos Studio (3+ recommended)'}
+                        {lang === 'pl' ? 'Zdjęcia przedmiotu (wymagane min. 3)' : 'Real Photos Studio (min. 3 required)'}
                       </h3>
                       <p className="text-xs text-ink-muted mt-0.5">
                         {lang === 'pl'
@@ -758,8 +775,8 @@ export const SellPage: React.FC = () => {
                           onClick={() => setCategory(c.id)}
                           className={`p-3 rounded-2xl border text-left transition flex flex-col gap-1.5 ${
                             sel
-                              ? 'bg-ink-primary text-white border-ink-primary shadow-sm'
-                              : 'bg-surface-bg border-surface-border hover:border-ink-primary/40 text-ink-primary'
+                              ? 'bg-nomad-greenSoft text-nomad-greenDark border-nomad-green ring-1 ring-nomad-green/20 shadow-sm'
+                              : 'bg-surface-bg border-surface-border hover:border-nomad-green/40 hover:bg-white text-ink-primary'
                           }`}
                         >
                           <Icon className={`w-4 h-4 ${sel ? 'text-nomad-green' : 'text-ink-secondary'}`} />
@@ -836,9 +853,9 @@ export const SellPage: React.FC = () => {
                   <div className="text-xs font-extrabold uppercase tracking-wider text-ink-secondary">
                     {lang === 'pl' ? 'Specyfikacja rzeczy używanej (Rozdz. VII)' : 'Second-Hand Details (Section VII)'}
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div className="space-y-1.5">
-                      <span className="text-xs font-bold text-ink-secondary block">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                    <div className="flex flex-col justify-between h-full gap-1.5">
+                      <span className="text-xs font-bold text-ink-secondary leading-tight block">
                         {lang === 'pl' ? 'Marka (jeśli znana)' : 'Brand (if known)'}
                       </span>
                       <input
@@ -847,12 +864,12 @@ export const SellPage: React.FC = () => {
                         value={brand}
                         onChange={(e) => setBrand(e.target.value)}
                         placeholder={lang === 'pl' ? 'np. IKEA, Apple, LG' : 'e.g. IKEA, Apple, LG'}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-surface-border bg-white text-sm"
+                        className="w-full h-[42px] px-3.5 rounded-xl border border-surface-border bg-white text-sm"
                       />
                     </div>
 
-                    <div className="space-y-1.5">
-                      <span className="text-xs font-bold text-ink-secondary block">
+                    <div className="flex flex-col justify-between h-full gap-1.5">
+                      <span className="text-xs font-bold text-ink-secondary leading-tight block">
                         {lang === 'pl' ? 'Przybliżony rok zakupu' : 'Approx. Purchase Year'}
                       </span>
                       <CustomSelect
@@ -860,7 +877,7 @@ export const SellPage: React.FC = () => {
                         onChange={setPurchaseYear}
                         searchable={false}
                         placeholder={lang === 'pl' ? 'Wybierz rok...' : 'Select year...'}
-                        triggerClassName="w-full px-3.5 py-2.5 rounded-xl border border-surface-border bg-white text-sm font-medium"
+                        triggerClassName="w-full h-[42px] px-3.5 rounded-xl border border-surface-border bg-white text-sm font-medium"
                         options={PURCHASE_YEARS.map((y) => ({
                           value: y,
                           label:
@@ -873,8 +890,8 @@ export const SellPage: React.FC = () => {
                       />
                     </div>
 
-                    <div className="space-y-1.5">
-                      <span className="text-xs font-bold text-ink-secondary block">
+                    <div className="flex flex-col justify-between h-full gap-1.5">
+                      <span className="text-xs font-bold text-ink-secondary leading-tight block">
                         {lang === 'pl'
                           ? `Wymiary ${isBulkyCategory ? '(zalecane)' : '(opcj.)'}`
                           : `Dimensions ${isBulkyCategory ? '(recommended)' : '(opt.)'}`}
@@ -885,7 +902,7 @@ export const SellPage: React.FC = () => {
                         value={dimensions}
                         onChange={(e) => setDimensions(e.target.value)}
                         placeholder="e.g. 140 × 70 × 75 cm"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-surface-border bg-white text-sm"
+                        className="w-full h-[42px] px-3.5 rounded-xl border border-surface-border bg-white text-sm"
                       />
                     </div>
                   </div>
@@ -897,8 +914,8 @@ export const SellPage: React.FC = () => {
                         onClick={() => setBrand(b)}
                         className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition ${
                           brand === b
-                            ? 'bg-ink-primary text-white border-ink-primary'
-                            : 'bg-white border-surface-border text-ink-secondary hover:border-ink-primary'
+                            ? 'bg-nomad-green text-white border-nomad-green shadow-sm'
+                            : 'bg-white border-surface-border text-ink-secondary hover:border-nomad-green/50 hover:text-nomad-greenDark'
                         }`}
                       >
                         {b}
@@ -922,12 +939,12 @@ export const SellPage: React.FC = () => {
                           onClick={() => setCondition(c.id)}
                           className={`p-3 rounded-2xl border text-left transition flex flex-col justify-between ${
                             sel
-                              ? 'bg-ink-primary text-white border-ink-primary shadow-sm'
-                              : 'bg-surface-bg border-surface-border hover:border-ink-primary/40'
+                              ? 'bg-nomad-greenSoft text-nomad-greenDark border-nomad-green ring-1 ring-nomad-green/20 shadow-sm'
+                              : 'bg-surface-bg border-surface-border hover:border-nomad-green/40 hover:bg-white'
                           }`}
                         >
                           <div className="text-xs font-extrabold">{translateCondition(c.id, lang)}</div>
-                          <div className={`text-[10.5px] leading-snug mt-1 ${sel ? 'text-white/75' : 'text-ink-muted'}`}>
+                          <div className={`text-[10.5px] leading-snug mt-1 ${sel ? 'text-nomad-greenDark/80' : 'text-ink-muted'}`}>
                             {lang === 'pl' ? c.pl : c.en}
                           </div>
                         </button>
@@ -1030,10 +1047,10 @@ export const SellPage: React.FC = () => {
                 </div>
 
                   <div className="space-y-5">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-stretch">
                       {(mode === 'buy' || mode === 'both') && (
-                        <label className="block p-4 rounded-2xl bg-surface-bg border border-surface-border space-y-1">
-                          <span className="text-xs font-bold text-ink-secondary block">
+                        <label className="flex flex-col justify-between gap-2 p-4 rounded-2xl bg-surface-bg border border-surface-border h-full">
+                          <span className="text-xs font-bold text-ink-secondary leading-tight block">
                             {lang === 'pl' ? 'Cena sprzedaży (PLN) *' : 'Sale Price (PLN) *'}
                           </span>
                           <div className="flex items-baseline gap-2">
@@ -1041,20 +1058,21 @@ export const SellPage: React.FC = () => {
                               type="number"
                               min={1}
                               required
+                              placeholder="390"
                               value={pricePln}
                               onChange={(e) => setPricePln(e.target.value)}
                               className="w-full bg-white px-3.5 py-2.5 rounded-xl border border-surface-border font-display text-xl font-extrabold"
                             />
-                            <span className="text-sm font-bold text-ink-muted">zł</span>
+                            <span className="text-sm font-bold text-ink-muted shrink-0">zł</span>
                           </div>
                         </label>
                       )}
 
-                      <label className="block p-4 rounded-2xl bg-surface-bg border border-surface-border space-y-1">
-                        <span className="text-xs font-bold text-ink-secondary flex items-center justify-between">
+                      <label className="flex flex-col justify-between gap-2 p-4 rounded-2xl bg-surface-bg border border-surface-border h-full">
+                        <span className="text-xs font-bold text-ink-secondary leading-tight flex flex-wrap items-center justify-between gap-1.5">
                           <span>{lang === 'pl' ? 'Cena katalogowa nowego (PLN)' : 'Est. Retail New (PLN)'}</span>
                           {savingsPct > 0 && (
-                            <span className="px-2 py-0.5 rounded-full bg-nomad-green/15 text-nomad-green text-[10px] font-extrabold">
+                            <span className="px-2 py-0.5 rounded-full bg-nomad-green/15 text-nomad-green text-[10px] font-extrabold whitespace-nowrap">
                               {savingsPct}% {t.market.saveVsRetail}
                             </span>
                           )}
@@ -1063,11 +1081,12 @@ export const SellPage: React.FC = () => {
                           <input
                             type="number"
                             min={0}
+                            placeholder="890"
                             value={retailPln}
                             onChange={(e) => setRetailPln(e.target.value)}
                             className="w-full bg-white px-3.5 py-2.5 rounded-xl border border-surface-border font-display text-xl font-bold"
                           />
-                          <span className="text-sm font-bold text-ink-muted">zł</span>
+                          <span className="text-sm font-bold text-ink-muted shrink-0">zł</span>
                         </div>
                       </label>
                     </div>
@@ -1075,47 +1094,49 @@ export const SellPage: React.FC = () => {
                     {/* Rental Rates & Instant Book */}
                     {(mode === 'rent' || mode === 'both') && (
                       <div className="p-5 rounded-2xl bg-amber-50/70 border border-amber-200/80 space-y-4">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                          <label className="block">
-                            <span className="text-xs font-bold text-ink-secondary block mb-1">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+                          <label className="flex flex-col justify-between h-full gap-1.5">
+                            <span className="text-xs font-bold text-ink-secondary leading-tight block">
                               {lang === 'pl' ? 'Stawka dzienna (PLN) *' : 'Daily Rent Rate (PLN) *'}
                             </span>
                             <input
                               type="number"
                               min={1}
+                              placeholder="18"
                               value={rentDailyPln}
                               onChange={(e) => setRentDailyPln(e.target.value)}
-                              className="w-full px-3.5 py-2.5 rounded-xl border border-surface-border text-sm font-bold bg-white"
+                              className="w-full h-[42px] px-3.5 rounded-xl border border-surface-border text-sm font-bold bg-white"
                             />
                           </label>
-                          <label className="block">
-                            <span className="text-xs font-bold text-ink-secondary block mb-1">
+                          <label className="flex flex-col justify-between h-full gap-1.5">
+                            <span className="text-xs font-bold text-ink-secondary leading-tight block">
                               {lang === 'pl' ? 'Zwrotna kaucja (PLN)' : 'Refundable Security Deposit (PLN)'}
                             </span>
                             <input
                               type="number"
                               min={0}
+                              placeholder="150"
                               value={depositPln}
                               onChange={(e) => setDepositPln(e.target.value)}
-                              className="w-full px-3.5 py-2.5 rounded-xl border border-surface-border text-sm font-bold bg-white"
+                              className="w-full h-[42px] px-3.5 rounded-xl border border-surface-border text-sm font-bold bg-white"
                             />
                           </label>
                         </div>
 
-                        <div className="grid grid-cols-2 gap-2.5 text-xs">
-                          <div className="p-3 rounded-xl bg-white border border-amber-200/70">
-                            <div className="text-[10px] font-bold uppercase text-ink-muted">
+                        <div className="grid grid-cols-2 gap-2.5 text-xs items-stretch">
+                          <div className="p-3 rounded-xl bg-white border border-amber-200/70 flex flex-col justify-between">
+                            <div className="text-[10px] font-bold uppercase text-ink-muted leading-tight">
                               {lang === 'pl' ? 'Tygodniowo (~28% taniej)' : 'Weekly Bundle (~28% off)'}
                             </div>
-                            <div className="font-display font-extrabold text-sm mt-0.5">
+                            <div className="font-display font-extrabold text-sm mt-1">
                               {formatMoney(estWeekly, currency, eurRate)} {t.market.perWeek}
                             </div>
                           </div>
-                          <div className="p-3 rounded-xl bg-white border border-amber-200/70">
-                            <div className="text-[10px] font-bold uppercase text-ink-muted">
+                          <div className="p-3 rounded-xl bg-white border border-amber-200/70 flex flex-col justify-between">
+                            <div className="text-[10px] font-bold uppercase text-ink-muted leading-tight">
                               {lang === 'pl' ? 'Miesięcznie (~53% taniej)' : 'Monthly Nomad Rate (~53% off)'}
                             </div>
-                            <div className="font-display font-extrabold text-sm mt-0.5">
+                            <div className="font-display font-extrabold text-sm mt-1">
                               {formatMoney(estMonthly, currency, eurRate)} {t.market.perMonth}
                             </div>
                           </div>
@@ -1171,12 +1192,12 @@ export const SellPage: React.FC = () => {
                           onClick={() => setSellerType(st.id)}
                           className={`p-3.5 rounded-2xl border text-left transition ${
                             sel
-                              ? 'bg-ink-primary text-white border-ink-primary shadow-sm'
-                              : 'bg-surface-bg border-surface-border text-ink-secondary hover:border-ink-primary/40'
+                              ? 'bg-nomad-greenSoft text-nomad-greenDark border-nomad-green ring-1 ring-nomad-green/20 shadow-sm'
+                              : 'bg-surface-bg border-surface-border text-ink-secondary hover:border-nomad-green/40 hover:bg-white'
                           }`}
                         >
                           <div className="text-xs font-extrabold">{lang === 'pl' ? st.pl : st.en}</div>
-                          <div className={`text-[11px] mt-0.5 ${sel ? 'text-white/75' : 'text-ink-muted'}`}>
+                          <div className={`text-[11px] mt-0.5 ${sel ? 'text-nomad-greenDark/80' : 'text-ink-muted'}`}>
                             {lang === 'pl' ? st.subPl : st.subEn}
                           </div>
                         </button>
@@ -1184,6 +1205,69 @@ export const SellPage: React.FC = () => {
                     })}
                   </div>
                 </div>
+
+                {/* Seller Payout Account (Escrow Release) */}
+                {user && (
+                  <div className="p-4 rounded-2xl border border-surface-border bg-nomad-greenSoft/55 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-extrabold text-ink-primary flex items-center gap-1.5">
+                        <ShieldCheck className="w-4 h-4 text-nomad-green shrink-0" />
+                        {user.stripe_payouts_enabled
+                          ? lang === 'pl' ? 'Konto wypłat Escrow połączone' : 'Escrow Payout Account Connected'
+                          : lang === 'pl' ? 'Odbieraj wypłaty Escrow na swoje konto' : 'Connect Payout Account for Escrow Releases'}
+                      </div>
+                      <p className="text-[11px] text-ink-secondary leading-relaxed">
+                        {user.stripe_payouts_enabled
+                          ? lang === 'pl'
+                            ? `Po potwierdzeniu odbioru przez kupującego środki z depozytu trafią automatycznie na Twoje konto${user.payout_iban_last4 ? ` (•••• ${user.payout_iban_last4})` : ''}.`
+                            : `When a buyer confirms receipt, escrow funds automatically transfer to your connected account${user.payout_iban_last4 ? ` (•••• ${user.payout_iban_last4})` : ''}.`
+                          : lang === 'pl'
+                            ? 'Kupujący płacą na konto Nomady, a wypłata trafia do Ciebie po potwierdzeniu odbioru. Możesz podłączyć konto już teraz.'
+                            : 'Buyers pay into Nomady Escrow and funds transfer to you once receipt is confirmed. Connect now or anytime in Nomad Passport.'}
+                      </p>
+                    </div>
+                    {!user.stripe_payouts_enabled && (
+                      <button
+                        type="button"
+                        disabled={connectingPayout}
+                        onClick={() =>
+                          openVerifiedThen(async () => {
+                            setConnectingPayout(true);
+                            try {
+                              const res = await api<{ mode: string; url?: string }>('/api/payments/connect/onboard', {
+                                method: 'POST',
+                                body: JSON.stringify({
+                                  origin: typeof window !== 'undefined' ? window.location.origin : undefined,
+                                }),
+                              });
+                              if (res.mode === 'stripe' && res.url) {
+                                window.location.href = res.url;
+                                return;
+                              }
+                              await refreshMe();
+                              notify(
+                                lang === 'pl'
+                                  ? `Konto wypłat połączone (${paymentConfig.stripeMode === 'demo' ? 'tryb demo' : 'aktywne'})!`
+                                  : 'Payout account connected!'
+                              );
+                            } catch (err) {
+                              notify((err as Error).message, 'err');
+                            } finally {
+                              setConnectingPayout(false);
+                            }
+                          })
+                        }
+                        className="px-4 py-2 rounded-full bg-nomad-green hover:bg-nomad-greenDark text-white text-xs font-bold shrink-0 self-start sm:self-auto transition disabled:opacity-50"
+                      >
+                        {connectingPayout
+                          ? '...'
+                          : lang === 'pl'
+                            ? 'Połącz konto wypłat'
+                            : 'Connect Payout Account'}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1322,7 +1406,7 @@ export const SellPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setStep((s) => Math.min(4, s + 1) as 1 | 2 | 3 | 4)}
-                  className="inline-flex flex-1 sm:flex-none items-center justify-center gap-1.5 px-6 py-3 rounded-full bg-ink-primary hover:bg-cinema-elevated text-white text-xs font-bold transition shadow-sm"
+                  className="inline-flex flex-1 sm:flex-none items-center justify-center gap-1.5 px-6 py-3 rounded-full bg-nomad-green hover:bg-nomad-greenDark text-white text-xs font-bold transition shadow-sm"
                 >
                   {lang === 'pl' ? 'Dalej' : 'Continue'}
                   <ArrowRight className="w-4 h-4" />
@@ -1330,7 +1414,7 @@ export const SellPage: React.FC = () => {
               ) : (
                 <button
                   type="submit"
-                  disabled={submitting || loadingEdit || Boolean(editId && user && ownerId && ownerId !== user.id && user.role !== 'admin')}
+                  disabled={submitting || uploading || loadingEdit || Boolean(editId && user && ownerId && ownerId !== user.id && user.role !== 'admin')}
                   className="inline-flex flex-1 sm:flex-none items-center justify-center gap-2 px-7 py-3.5 rounded-full bg-nomad-green hover:bg-nomad-greenDark text-white font-bold text-sm transition shadow-md disabled:opacity-50"
                 >
                   <CheckCircle2 className="w-4 h-4" />

@@ -1,4 +1,10 @@
 import crypto from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DB_PATH = path.resolve(__dirname, '../data/nomady.db');
 
 const BASE = process.env.BASE_URL || 'http://localhost:3000';
 let passed = 0;
@@ -104,7 +110,7 @@ async function run() {
     ok(r.status === 401, 'Forged/none-alg JWT must be rejected with 401');
   }
   const asUser = await req('/api/admin/overview', { headers: auth });
-  ok(asUser.status === 403, 'Normal user must get 403 on admin API');
+  ok(asUser.status === 401 || asUser.status === 403, `Normal user must get 401/403 on admin API, got ${asUser.status}`);
   const anon = await req('/api/admin/users');
   ok(anon.status === 401, 'Anonymous must get 401 on admin API');
 
@@ -185,14 +191,33 @@ async function run() {
   ok(unverifiedOrder.status === 403 && unverifiedOrder.data.code === 'VERIFICATION_REQUIRED', 'Unverified user must be blocked from placing orders');
 
   const secOtp = await req('/api/auth/send-otp', { method: 'POST', headers: tAuth });
-  ok(secOtp.status === 200 && secOtp.data.devCode, 'Security test OTP send failed');
+  ok(secOtp.status === 200 && secOtp.data.devCode, 'Security test Email OTP send failed');
   const secVer = await req('/api/auth/verify-otp', { method: 'POST', headers: tAuth, body: JSON.stringify({ code: secOtp.data.devCode }) });
-  ok(secVer.status === 200 && secVer.data.user.verified, 'Security test OTP verify failed');
+  ok(secVer.status === 200 && secVer.data.user.email_verified && !secVer.data.user.verified, 'Email OTP alone must not flip full verified=true');
+
+  const secPhone = `+4853${String(Date.now()).slice(-7)}`;
+  const secSms = await req('/api/auth/send-otp', { method: 'POST', headers: tAuth, body: JSON.stringify({ channel: 'sms', phone: secPhone }) });
+  ok(secSms.status === 200 && secSms.data.devCode, 'Security test SMS OTP send failed');
+  const secSmsVer = await req('/api/auth/verify-otp', {
+    method: 'POST',
+    headers: tAuth,
+    body: JSON.stringify({ channel: 'sms', phone: secSms.data.phone, code: secSms.data.devCode }),
+  });
+  ok(secSmsVer.status === 200 && secSmsVer.data.user.verified, 'Email + SMS OTP verify failed');
 
   const newListing = await req('/api/listings', {
     method: 'POST',
     headers: tAuth,
-    body: JSON.stringify({ title_en: 'Privacy Snap Desk', description_en: 'Wooden desk near Wola.', mode: 'buy', price_pln: 100, district: 'Wola', lat: 52.2371234, lng: 20.9811234 }),
+    body: JSON.stringify({
+      title_en: 'Privacy Snap Desk',
+      description_en: 'Wooden desk near Wola.',
+      mode: 'buy',
+      price_pln: 100,
+      district: 'Wola',
+      lat: 52.2371234,
+      lng: 20.9811234,
+      images: ['/media/products/prod_01.jpg', '/media/products/prod_02.jpg', '/media/products/prod_03.jpg'],
+    }),
   });
   ok(newListing.status === 201, 'listing create failed');
   const snappedLat = newListing.data.listing.lat;
@@ -222,7 +247,18 @@ function jwtSign(payload, secret) {
   return `${head}.${body}.${sig}`;
 }
 
-run().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+run()
+  .finally(() => {
+    try {
+      const db = new DatabaseSync(DB_PATH);
+      db.prepare("DELETE FROM auth_codes WHERE target_key IN (SELECT CAST(id AS TEXT) FROM users WHERE email LIKE 'sec-%@example.com') OR target_key LIKE 'sec-%@example.com'").run();
+      db.prepare("DELETE FROM users WHERE email LIKE 'sec-%@example.com'").run();
+      db.prepare("DELETE FROM auth_failures WHERE key LIKE 'login:brute-%@example.com%' OR key LIKE 'login_email:brute-%@example.com%'").run();
+    } catch {
+      // ignore cleanup error
+    }
+  })
+  .catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });

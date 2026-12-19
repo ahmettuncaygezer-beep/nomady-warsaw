@@ -50,7 +50,7 @@ router.post('/dsa', optionalAuth, (req, res) => {
     });
   }
   let validTargetUrl = false;
-  if (targetUrl.startsWith('/') && !targetUrl.startsWith('//')) {
+  if (targetUrl.startsWith('/') && !targetUrl.startsWith('//') && !targetUrl.startsWith('/\\')) {
     validTargetUrl = true;
   } else {
     try {

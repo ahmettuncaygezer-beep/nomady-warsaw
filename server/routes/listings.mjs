@@ -78,7 +78,7 @@ router.get('/', optionalAuth, (req, res) => {
       instantBook, verifiedOnly, featured, sort, limit,
     } = req.query;
 
-    const where = ["l.status = 'active'", "l.mode IN ('buy', 'rent', 'both')"];
+    const where = ["l.status = 'active'", "u.status = 'active'", "l.mode IN ('buy', 'rent', 'both')"];
     const params = [];
 
     if (q && String(q).trim()) {
@@ -141,7 +141,9 @@ router.get('/', optionalAuth, (req, res) => {
     else if (sort === 'rating') orderBy = 'l.rating_avg DESC, l.rating_count DESC';
     else if (sort === 'newest') orderBy = 'l.created_at DESC';
 
-    const limitSql = limit ? `LIMIT ${Math.min(Math.max(Number(limit) || 24, 1), 100)}` : '';
+    const parsedLimit = limit ? Math.min(Math.max(Math.floor(Number(limit) || 24), 1), 100) : null;
+    const limitSql = parsedLimit ? 'LIMIT ?' : '';
+    if (parsedLimit) params.push(parsedLimit);
 
     const sql = `
       SELECT l.*,
@@ -158,7 +160,9 @@ router.get('/', optionalAuth, (req, res) => {
     `;
 
     const rows = db.prepare(sql).all(...params).map(hydrateListing);
-    const totalActiveCount = db.prepare("SELECT COUNT(*) AS cnt FROM listings WHERE status = 'active'").get().cnt;
+    const totalActiveCount = db
+      .prepare("SELECT COUNT(*) AS cnt FROM listings l JOIN users u ON u.id = l.seller_id WHERE l.status = 'active' AND u.status = 'active'")
+      .get().cnt;
     res.json({ listings: rows, totalActiveCount, districts: WARSAW_DISTRICTS, hubs: getHandoverHubs() });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -176,6 +180,7 @@ router.get('/:id', optionalAuth, (req, res) => {
              u.name AS seller_name,
              u.avatar_url AS seller_avatar,
              u.bio AS seller_bio,
+             u.status AS seller_status,
              u.verified AS seller_verified,
              u.rating_avg AS seller_rating_avg,
              u.rating_count AS seller_rating_count,
@@ -190,7 +195,7 @@ router.get('/:id', optionalAuth, (req, res) => {
 
     if (!row) return res.status(404).json({ error: 'Listing not found.' });
     if (
-      (row.status === 'paused' || row.status === 'removed') &&
+      (row.status === 'paused' || row.status === 'removed' || row.seller_status !== 'active') &&
       req.user?.id !== row.seller_id &&
       req.user?.role !== 'admin'
     ) {
@@ -235,9 +240,21 @@ router.get('/:id', optionalAuth, (req, res) => {
         }
       : { accuracy: 0, communication: 0, handover: 0, value: 0 };
 
+    let canReview = false;
+    if (req.user && req.user.id !== row.seller_id) {
+      const hasOrder = db
+        .prepare("SELECT 1 FROM orders WHERE buyer_id = ? AND listing_id = ? AND status IN ('confirmed', 'active', 'completed') LIMIT 1")
+        .get(req.user.id, id);
+      const alreadyReviewed = db
+        .prepare("SELECT 1 FROM reviews WHERE author_id = ? AND target_type = 'listing' AND target_id = ? LIMIT 1")
+        .get(req.user.id, id);
+      canReview = Boolean(hasOrder && !alreadyReviewed);
+    }
+
     res.json({
       listing: hydrateListing(row),
       bookedRanges,
+      can_review: canReview,
       reviews: reviews.map((r) => ({
         ...r,
         verified_purchase: Boolean(r.verified_purchase),
@@ -300,28 +317,49 @@ router.post('/', requireVerified, (req, res) => {
       return res.status(safeCheck.status).json({ error: safeCheck.error, code: safeCheck.code });
     }
 
-    if (Array.isArray(b.images) && b.images.some((u) => !isSafeMediaUrl(u))) {
+    if (!Array.isArray(b.images) || b.images.length < 3) {
+      return res.status(400).json({ error: 'Please upload at least 3 clear photos of the item.' });
+    }
+    if (b.images.some((u) => !isSafeMediaUrl(u))) {
       return res.status(400).json({ error: 'All listing photos must be uploaded securely through Nomady (/uploads/ or /media/).' });
     }
 
     const distObj = WARSAW_DISTRICTS.find((d) => d.name === district) || WARSAW_DISTRICTS[0];
-    const lat = snapCoord(Number(b.lat) || distObj.lat + (Math.random() - 0.5) * 0.008);
-    const lng = snapCoord(Number(b.lng) || distObj.lng + (Math.random() - 0.5) * 0.01);
-    const images = Array.isArray(b.images) && b.images.length ? b.images : ['/media/products/prod_01.jpg'];
+    const rawLat = Number(b.lat);
+    const rawLng = Number(b.lng);
+    const inWarsawBox =
+      Number.isFinite(rawLat) &&
+      Number.isFinite(rawLng) &&
+      rawLat >= 52.05 &&
+      rawLat <= 52.42 &&
+      rawLng >= 20.8 &&
+      rawLng <= 21.35;
+    const lat = snapCoord(inWarsawBox ? rawLat : distObj.lat + (Math.random() - 0.5) * 0.008);
+    const lng = snapCoord(inWarsawBox ? rawLng : distObj.lng + (Math.random() - 0.5) * 0.01);
+    const images = b.images.slice(0, 8);
     const tags = Array.isArray(b.tags) ? b.tags.slice(0, 10).map((t) => clipText(t, 40)) : [];
 
-    const price_pln = Math.max(0, Number(b.price_pln) || 0);
-    const retail_price_pln = Math.max(0, Number(b.retail_price_pln) || Math.round(price_pln * 2.2));
-    const rent_daily_pln = Math.max(0, Number(b.rent_daily_pln) || 0);
+    const maxMoney = 250000;
+    const safePrice = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.min(maxMoney, Number(v))) : 0);
+    const price_pln = safePrice(b.price_pln);
+    const retail_price_pln = b.retail_price_pln !== undefined && b.retail_price_pln !== ''
+      ? safePrice(b.retail_price_pln)
+      : Math.min(maxMoney, Math.round(price_pln * 2.2));
+    const rent_daily_pln = safePrice(b.rent_daily_pln);
     if ((mode === 'buy' || mode === 'both') && price_pln < 1) {
       return res.status(400).json({ error: 'Sale price must be at least 1 PLN.' });
     }
     if ((mode === 'rent' || mode === 'both') && rent_daily_pln < 1) {
       return res.status(400).json({ error: 'Daily rental rate must be at least 1 PLN.' });
     }
-    const rent_weekly_pln = Math.max(0, Number(b.rent_weekly_pln) || Math.round(rent_daily_pln * 5));
-    const rent_monthly_pln = Math.max(0, Number(b.rent_monthly_pln) || Math.round(rent_daily_pln * 14));
-    const deposit_pln = Math.max(0, Number(b.deposit_pln) || 0);
+    const rent_weekly_pln = b.rent_weekly_pln !== undefined && b.rent_weekly_pln !== ''
+      ? safePrice(b.rent_weekly_pln)
+      : Math.min(maxMoney, Math.round(rent_daily_pln * 5));
+    const rent_monthly_pln = b.rent_monthly_pln !== undefined && b.rent_monthly_pln !== ''
+      ? safePrice(b.rent_monthly_pln)
+      : Math.min(maxMoney, Math.round(rent_daily_pln * 14));
+    const deposit_pln = safePrice(b.deposit_pln);
+    const cleanHub = clipText(b.handover_hub || getHandoverHubs()[0]?.name || 'UW Main Campus Gate', 120);
 
     const info = db.prepare(`
       INSERT INTO listings (
@@ -336,7 +374,7 @@ router.post('/', requireVerified, (req, res) => {
       req.user.id, title_en, title_pl, description_en, description_pl,
       mode, seller_type, category, condition, price_pln, retail_price_pln,
       rent_daily_pln, rent_weekly_pln, rent_monthly_pln, deposit_pln,
-      district, b.handover_hub || getHandoverHubs()[0]?.name || 'UW Main Campus Gate',
+      district, cleanHub,
       lat, lng, JSON.stringify(images), JSON.stringify(tags),
       b.fits_in_metro ? 1 : 0, b.instant_book !== false ? 1 : 0,
       brand, dimensions, purchase_year, defects_note
@@ -393,6 +431,9 @@ router.patch('/:id', requireAuth, (req, res) => {
       if (!allowedStatuses.includes(b.status)) {
         return res.status(400).json({ error: 'Invalid status update.' });
       }
+      if (existing.status === 'sold' && b.status !== 'sold' && req.user.role !== 'admin') {
+        return res.status(409).json({ error: 'Sold listings cannot be relisted directly. Contact support if the sale was cancelled.' });
+      }
     }
     const safeCheck = enforceTextSafety(
       req,
@@ -419,12 +460,23 @@ router.patch('/:id', requireAuth, (req, res) => {
       params.push(JSON.stringify(cleanTags));
     }
 
+    let removedImages = [];
     if (b.images !== undefined) {
-      if (!Array.isArray(b.images) || !b.images.length || b.images.some((u) => !isSafeMediaUrl(u))) {
+      if (!Array.isArray(b.images) || b.images.length < 3) {
+        return res.status(400).json({ error: 'Please keep at least 3 clear photos on your listing.' });
+      }
+      if (b.images.some((u) => !isSafeMediaUrl(u))) {
         return res.status(400).json({ error: 'All listing photos must be uploaded securely through Nomady (/uploads/ or /media/).' });
       }
+      const nextImages = b.images.slice(0, 8);
+      try {
+        const oldImages = JSON.parse(existing.images_json || '[]');
+        removedImages = oldImages.filter((u) => !nextImages.includes(u));
+      } catch {
+        removedImages = [];
+      }
       fields.push('images_json = ?');
-      params.push(JSON.stringify(b.images.slice(0, 8)));
+      params.push(JSON.stringify(nextImages));
     }
 
     const textCaps = {
@@ -463,7 +515,7 @@ router.patch('/:id', requireAuth, (req, res) => {
     for (const key of numKeys) {
       if (b[key] !== undefined) {
         const val = Number(b[key]);
-        if (Number.isNaN(val) || val < 0) {
+        if (!Number.isFinite(val) || val < 0 || val > 250000) {
           return res.status(400).json({ error: `Invalid value for ${key}.` });
         }
         fields.push(`${key} = ?`);
@@ -485,7 +537,7 @@ router.patch('/:id', requireAuth, (req, res) => {
     if (b.lat !== undefined && b.lng !== undefined) {
       const lat = Number(b.lat);
       const lng = Number(b.lng);
-      if (!Number.isNaN(lat) && !Number.isNaN(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+      if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= 52.05 && lat <= 52.42 && lng >= 20.8 && lng <= 21.35) {
         fields.push('lat = ?', 'lng = ?');
         params.push(snapCoord(lat), snapCoord(lng));
       }
@@ -503,6 +555,9 @@ router.patch('/:id', requireAuth, (req, res) => {
     if (!fields.length) return res.json({ listing: hydrateListing(existing) });
     params.push(id);
     db.prepare(`UPDATE listings SET ${fields.join(', ')} WHERE id = ?`).run(...params);
+    if (removedImages.length) {
+      cleanupUnreferencedUploads(removedImages);
+    }
 
     const updated = db.prepare('SELECT * FROM listings WHERE id = ?').get(id);
     res.json({ listing: hydrateListing(updated) });

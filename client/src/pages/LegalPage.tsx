@@ -104,20 +104,20 @@ function buildLegalContent(cfg: SiteSettings | null | undefined, lang: 'en' | 'p
         'Przejrzysta informacja zgodnie z Rozdziałem XVII ust. 1 Regulaminu, Prawem komunikacji elektronicznej (PKE) oraz RODO.',
       sections: [
         {
-          headingEn: '1. Strictly Necessary Session Cookie (nomady_token)',
-          headingPl: '1. Niezbędny plik cookie sesji (nomady_token)',
+          headingEn: '1. Strictly Necessary Session Cookies (nomady_token & OAuth/Admin)',
+          headingPl: '1. Niezbędne pliki cookie sesji (nomady_token oraz OAuth/Admin)',
           bodyEn:
-            'Nomady places a single HttpOnly, SameSite=Lax authentication cookie (nomady_token, max lifetime 7 days) strictly necessary to keep your signed-in session active and prevent CSRF attacks. Because it is strictly necessary for the service requested by the user, no third-party ad tracking, analytics cookies, or cross-site beacons are loaded.',
+            'Nomady uses strictly necessary HttpOnly, SameSite=Lax cookies: nomady_token (member session, up to 7 days), nomady_admin_token (isolated administrator session when using the admin console), and short-lived Google OAuth state cookies (nomady_g_state, nomady_g_pending) only during sign-in. No third-party ad tracking, analytics cookies, or cross-site beacons are loaded.',
           bodyPl:
-            'Nomady używa wyłącznie jednego technicznego pliku cookie HttpOnly (SameSite=Lax) o nazwie nomady_token (ważność do 7 dni), niezbędnego do utrzymania sesji użytkownika oraz ochrony przed atakami CSRF. Serwis nie instaluje żadnych reklamowych, profilujących ani zewnętrznych skryptów śledzących.',
+            'Nomady używa wyłącznie technicznych plików cookie HttpOnly (SameSite=Lax): nomady_token (sesja użytkownika do 7 dni), nomady_admin_token (izolowana sesja administratora) oraz krótkotrwałych ciasteczek OAuth Google (nomady_g_state, nomady_g_pending) podczas logowania. Serwis nie instaluje reklamowych ani śledzących skryptów zewnętrznych.',
         },
         {
           headingEn: '2. Browser Local Storage Keys & Browser Controls (Art. 399 PKE)',
           headingPl: '2. Pamięć lokalna przeglądarki i zarządzanie ustawieniami (art. 399 PKE)',
           bodyEn:
-            'Your chosen interface language (nomady_lang), display currency (nomady_currency), reduced-motion preference (nomady_motion), active shopping cart (nomady_cart), and consent state (nomady_cookie_consent) are stored locally on your device. You may clear or block cookies/storage anytime through your browser settings (Chrome, Firefox, Safari, Edge) or click "Update Cookie Choice" below.',
+            'Your chosen interface language (nomady_lang, nomady_admin_lang), display currency (nomady_currency, nomady_admin_currency), active shopping cart (nomady_cart), and consent state (nomady_cookie_consent) are stored locally on your device. You may clear or block cookies/storage anytime through your browser settings (Chrome, Firefox, Safari, Edge) or click "Update Cookie Choice" below.',
           bodyPl:
-            'Wybrany język (nomady_lang), waluta (nomady_currency), tryb animacji (nomady_motion), koszyk (nomady_cart) i wybór zgody (nomady_cookie_consent) zapisujemy lokalnie w Twojej przeglądarce. W każdej chwili możesz zmienić warunki ich przechowywania w ustawieniach przeglądarki (Chrome, Firefox, Safari, Edge) lub przyciskiem poniżej.',
+            'Wybrany język (nomady_lang, nomady_admin_lang), waluta (nomady_currency, nomady_admin_currency), koszyk (nomady_cart) i wybór zgody (nomady_cookie_consent) zapisujemy lokalnie w Twojej przeglądarce. W każdej chwili możesz zmienić warunki ich przechowywania w ustawieniach przeglądarki (Chrome, Firefox, Safari, Edge) lub przyciskiem poniżej.',
         },
       ],
     },
@@ -201,9 +201,9 @@ function buildLegalContent(cfg: SiteSettings | null | undefined, lang: 'en' | 'p
           headingEn: '1. Accessibility Standards & Implemented Features',
           headingPl: '1. Standardy dostępności i wdrożone ułatwienia',
           bodyEn:
-            'Nomady Warsaw strives to ensure full usability for all residents, students, and visitors in Warsaw, following WCAG 2.1 AA principles (Perceivable, Operable, Understandable, Robust). Features include high-contrast typography, semantic landmark regions, Escape-key dismissal on all modals/drawers, alternative text attributes on photos, and a manual "Lo-Fi (Reduced Motion)" mode accessible in navigation and browser settings.',
+            'Nomady Warsaw strives to ensure full usability for all residents, students, and visitors in Warsaw, following WCAG 2.1 AA principles (Perceivable, Operable, Understandable, Robust). Features include high-contrast typography, semantic landmark regions, Escape-key dismissal on all modals/drawers, and alternative text attributes on photos.',
           bodyPl:
-            'Nomady Warszawa dąży do zapewnienia pełnej dostępności serwisu zgodnie ze standardem WCAG 2.1 AA (postrzegalność, funkcjonalność, zrozumiałość, kompatybilność). Wdrożyliśmy m.in. wysoki kontrast tekstu, strukturę semantyczną nagłówków i przycisków, zamykanie okien dialogowych klawiszem Escape, opisy alternatywne grafik oraz tryb ograniczonego ruchu (Lo-Fi).',
+            'Nomady Warszawa dąży do zapewnienia pełnej dostępności serwisu zgodnie ze standardem WCAG 2.1 AA (postrzegalność, funkcjonalność, zrozumiałość, kompatybilność). Wdrożyliśmy m.in. wysoki kontrast tekstu, strukturę semantyczną nagłówków i przycisków, zamykanie okien dialogowych klawiszem Escape oraz opisy alternatywne grafik.',
         },
         {
           headingEn: '2. Micro-Enterprise Scope (Section IV.4) & Reporting Accessibility Barriers',
@@ -598,9 +598,9 @@ export const LegalPage: React.FC<{ topic: LegalTopic }> = ({ topic }) => {
                     : `Notice logged under Art. 16 DSA. Reference ID: ${dsaReceipt}`}
                 </div>
               )}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="block space-y-1">
-                  <span className="text-xs font-bold text-ink-secondary">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                <label className="flex flex-col justify-between h-full gap-1">
+                  <span className="text-xs font-bold text-ink-secondary leading-tight">
                     {lang === 'pl' ? 'Dokładny adres URL treści *' : 'Exact URL of Reported Content *'}
                   </span>
                   <input
@@ -609,18 +609,18 @@ export const LegalPage: React.FC<{ topic: LegalTopic }> = ({ topic }) => {
                     value={dsaUrl}
                     onChange={(e) => setDsaUrl(e.target.value)}
                     placeholder="https://thenomady.com/listing/..."
-                    className="w-full px-3.5 py-2 rounded-xl border border-surface-border bg-white text-xs"
+                    className="w-full h-9 px-3.5 rounded-xl border border-surface-border bg-white text-xs"
                   />
                 </label>
-                <label className="block space-y-1">
-                  <span className="text-xs font-bold text-ink-secondary">
+                <label className="flex flex-col justify-between h-full gap-1">
+                  <span className="text-xs font-bold text-ink-secondary leading-tight">
                     {lang === 'pl' ? 'Podstawa prawna / Kategoria *' : 'Violation Category *'}
                   </span>
                   <CustomSelect
                     value={dsaCat}
                     onChange={setDsaCat}
                     searchable={false}
-                    triggerClassName="w-full px-3.5 py-2 rounded-xl border border-surface-border bg-white text-xs font-medium text-ink-primary"
+                    triggerClassName="w-full h-9 px-3.5 rounded-xl border border-surface-border bg-white text-xs font-medium text-ink-primary"
                     options={[
                       {
                         value: 'Counterfeit or IP infringement',

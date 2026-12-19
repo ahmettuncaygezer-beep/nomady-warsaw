@@ -25,6 +25,7 @@ const AuthPage = lazy(() => import('./pages/AuthPage').then((m) => ({ default: m
 const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
 const LegalPage = lazy(() => import('./pages/LegalPage').then((m) => ({ default: m.LegalPage })));
 const ContactPage = lazy(() => import('./pages/ContactPage').then((m) => ({ default: m.ContactPage })));
+const HowItWorksPage = lazy(() => import('./pages/HowItWorksPage').then((m) => ({ default: m.HowItWorksPage })));
 
 class ErrorBoundary extends Component<{ children: React.ReactNode }, { hasError: boolean }> {
   constructor(props: { children: React.ReactNode }) {
@@ -89,6 +90,9 @@ const RouteMeta: React.FC = () => {
 
   useEffect(() => {
     window.scrollTo(0, 0);
+  }, [pathname]);
+
+  useEffect(() => {
     const isPl = lang === 'pl';
     let title = 'Nomady, Warsaw international marketplace';
     let desc = isPl
@@ -126,6 +130,14 @@ const RouteMeta: React.FC = () => {
       desc = isPl
         ? 'Skontaktuj się z zespołem Nomady w Warszawie — pytania, pomoc przy ogłoszeniach i współpraca.'
         : 'Get in touch with the Nomady Warsaw team for support, listing questions, and partnerships.';
+    }
+    else if (pathname === '/how-it-works') {
+      title = isPl
+        ? 'Jak to działa, Bezpieczeństwo i Niskie Opłaty — Nomady Warszawa'
+        : 'How It Works, Safety & Low Fees — Nomady Warsaw';
+      desc = isPl
+        ? 'Sprawdź w 6 przejrzystych zakładkach, jak działa Nomady w Warszawie: kupno, wynajem, weryfikacja OTP, punkty odbioru, poradnik przeprowadzkowy, niskie opłaty i FAQ.'
+        : 'Explore how Nomady Warsaw works across 6 interactive tabs: 4-step flow, buying & renting, OTP verification & 6 campus hubs, move-in guide, low transparent fees, and FAQ.';
     }
     else if (pathname === '/terms') title = isPl ? 'Regulamin — Nomady' : 'Terms & Conditions — Nomady';
     else if (pathname === '/privacy') title = isPl ? 'Polityka Prywatności (RODO) — Nomady' : 'Privacy Policy (RODO) — Nomady';
@@ -230,6 +242,7 @@ const PublicSiteShell: React.FC = () => (
             <Route path="/register" element={<AuthPage initialTab="register" />} />
             <Route path="/u/:id" element={<ProfilePage />} />
             <Route path="/contact" element={<ContactPage />} />
+            <Route path="/how-it-works" element={<HowItWorksPage />} />
             <Route path="/terms" element={<LegalPage topic="terms" />} />
             <Route path="/privacy" element={<LegalPage topic="privacy" />} />
             <Route path="/cookies" element={<LegalPage topic="cookies" />} />

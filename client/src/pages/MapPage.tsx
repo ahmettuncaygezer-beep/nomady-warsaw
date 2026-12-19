@@ -248,20 +248,20 @@ export const MapPage: React.FC = () => {
     <div className="pt-14 sm:pt-16 min-h-screen bg-surface-bg text-ink-primary flex flex-col mobile-bottom-pad">
       {/* Control Header */}
       <div className="bg-white border-b border-surface-border px-3.5 sm:px-6 py-3 sm:py-4">
-        <div className="max-w-[1600px] mx-auto flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-4">
+        <div className="max-w-[1600px] mx-auto flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 sm:gap-4">
           <div className="flex items-start justify-between gap-3">
-            <div>
+            <div className="min-w-0">
               <div className="inline-flex items-center gap-1.5 text-[10.5px] sm:text-[11px] font-bold uppercase tracking-widest text-nomad-emerald">
                 <span className="w-2 h-2 rounded-full bg-nomad-emerald" />
                 {lang === 'pl' ? 'ŻYWA MAPA WARSZAWY' : 'WARSAW LIVE MAP'}
               </div>
-              <h1 className="font-display text-xl sm:text-3xl font-extrabold tracking-tight">{t.map.title}</h1>
+              <h1 className="font-display text-[19px] sm:text-3xl font-extrabold tracking-tight leading-tight">{t.map.title}</h1>
               <p className="hidden sm:block text-sm text-ink-secondary">{t.map.subtitle}</p>
             </div>
             <button
               type="button"
               onClick={handleQuickGoLive}
-              className={`lg:hidden px-3.5 py-2 rounded-full text-[11px] font-bold transition shrink-0 mt-1 ${
+              className={`xl:hidden px-3.5 py-2 rounded-full text-[11px] font-bold whitespace-nowrap transition shrink-0 mt-1 ${
                 user?.location_shared
                   ? 'bg-nomad-emerald text-white'
                   : 'bg-nomad-green text-white hover:bg-nomad-greenDark'
@@ -271,11 +271,13 @@ export const MapPage: React.FC = () => {
                 ? lang === 'pl'
                   ? `Na żywo · ${user.current_district}`
                   : `Live · ${user.current_district}`
-                : t.map.shareYours}
+                : lang === 'pl'
+                  ? 'Udostępnij pin'
+                  : 'Go live'}
             </button>
           </div>
 
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar mobile-scroll-fade pr-4 pb-0.5 lg:flex-wrap lg:overflow-visible lg:pr-0">
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar mobile-scroll-fade pr-4 pb-0.5 xl:flex-wrap xl:overflow-visible xl:pr-0">
             {[
               { active: showNomads, set: setShowNomads, label: `${t.map.layerNomads} (${nomads.length})`, color: 'bg-nomad-green text-white border-nomad-green' },
               { active: showBuy, set: setShowBuy, label: t.map.layerBuy, color: 'bg-ink-primary text-white border-ink-primary' },
@@ -298,7 +300,7 @@ export const MapPage: React.FC = () => {
             <button
               type="button"
               onClick={handleQuickGoLive}
-              className={`hidden lg:inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold transition shrink-0 ${
+              className={`hidden xl:inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold transition shrink-0 ${
                 user?.location_shared
                   ? 'bg-nomad-emerald text-white hover:bg-nomad-emerald/90'
                   : 'bg-nomad-green text-white hover:bg-nomad-greenDark'

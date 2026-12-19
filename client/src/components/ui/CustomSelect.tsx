@@ -154,7 +154,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
       window.removeEventListener('resize', onReposition);
       window.removeEventListener('scroll', onReposition, true);
     };
-  }, [open, filtered.length, activeIdx]);
+  }, [open, filtered, activeIdx, onChange, showSearch, value]);
 
   return (
     <>

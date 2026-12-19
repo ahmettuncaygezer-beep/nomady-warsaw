@@ -53,7 +53,7 @@ const HOME_CATEGORIES = [
 ] as const;
 
 export const HomePage: React.FC = () => {
-  const { user, lang, districts, siteSettings, motionMode, openAuthThen, notify, t } = useApp();
+  const { user, lang, districts, siteSettings, openAuthThen, notify, t } = useApp();
   const navigate = useNavigate();
 
   const mapSectionRef = useRef<HTMLElement | null>(null);
@@ -97,21 +97,24 @@ export const HomePage: React.FC = () => {
 
   useEffect(() => {
     setListingsLoading(true);
-    Promise.all([
+    Promise.allSettled([
       api<{ listings: Listing[]; totalActiveCount?: number }>('/api/listings?limit=24'),
       api<{ events: NomadyEvent[] }>('/api/events?when=upcoming'),
       api<{ articles: Article[] }>('/api/journal'),
       api<{ listings: Listing[]; nomads: LiveNomadMarker[]; events: NomadyEvent[]; hubs: HandoverHub[] }>('/api/map'),
     ])
       .then(([lRes, eRes, aRes, mRes]) => {
-        setListings(lRes.listings || []);
-        setTotalListingsCount(lRes.totalActiveCount || (lRes.listings || []).length);
-        setEvents((eRes.events || []).slice(0, 3));
-        setArticles((aRes.articles || []).slice(0, 3));
-        setNomads(mRes.nomads || []);
-        setMapHubs(mRes.hubs || []);
+        if (lRes.status === 'fulfilled') {
+          setListings(lRes.value.listings || []);
+          setTotalListingsCount(lRes.value.totalActiveCount || (lRes.value.listings || []).length);
+        }
+        if (eRes.status === 'fulfilled') setEvents((eRes.value.events || []).slice(0, 3));
+        if (aRes.status === 'fulfilled') setArticles((aRes.value.articles || []).slice(0, 3));
+        if (mRes.status === 'fulfilled') {
+          setNomads(mRes.value.nomads || []);
+          setMapHubs(mRes.value.hubs || []);
+        }
       })
-      .catch(() => {})
       .finally(() => setListingsLoading(false));
   }, []);
 
@@ -263,12 +266,12 @@ export const HomePage: React.FC = () => {
 
   useEffect(() => {
     setScenePlateB(false);
-    if (motionMode === 'lofi' || heroScenePaused) return;
+    if (heroScenePaused) return;
     const timer = setInterval(() => {
       setScenePlateB((prev) => !prev);
     }, 5500);
     return () => clearInterval(timer);
-  }, [activeSceneIdx, motionMode, heroScenePaused]);
+  }, [activeSceneIdx, heroScenePaused]);
 
   const activeScene = heroScenes[activeSceneIdx] || heroScenes[0];
 
@@ -330,7 +333,7 @@ export const HomePage: React.FC = () => {
         to: '/marketplace?mode=buy',
       },
       {
-        title: lang === 'pl' ? 'Elastyczny wynajem' : 'Rent Flexibly',
+        title: lang === 'pl' ? 'Wynajmuj' : 'Rent Flexibly',
         subtitle: lang === 'pl' ? 'Na dni, tygodnie lub miesiąc' : 'Day, week or month',
         icon: Calendar,
         iconBoxClass: 'bg-nomad-amber/12 text-nomad-amber',
@@ -413,7 +416,7 @@ export const HomePage: React.FC = () => {
       className="bg-white rounded-3xl sm:rounded-full border border-[#E2DCD2] shadow-[0_12px_34px_-12px_rgba(24,22,20,0.12)] hover:shadow-[0_16px_40px_-14px_rgba(24,22,20,0.18)] transition-shadow p-1.5 sm:p-2"
     >
       <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-0">
-        <label className="flex-1 min-w-0 px-3.5 sm:px-4 py-1 rounded-2xl sm:rounded-full hover:bg-[#F7F4EE] transition cursor-text">
+        <label className="flex-1 min-w-0 px-3 xl:px-4 py-1 rounded-2xl sm:rounded-full hover:bg-[#F7F4EE] transition cursor-text">
           <span className="block text-[10px] sm:text-[10.5px] font-bold uppercase tracking-wider text-[#181614]">
             {lang === 'pl' ? 'Czego szukasz' : 'What'}
           </span>
@@ -428,7 +431,7 @@ export const HomePage: React.FC = () => {
 
         <span className="hidden sm:block w-px h-8 bg-[#EAE5DC] shrink-0" />
 
-        <div className={`${districtWidthClass} px-3.5 sm:px-4 py-1 rounded-2xl sm:rounded-full hover:bg-[#F7F4EE] transition`}>
+        <div className={`${districtWidthClass} px-3 xl:px-4 py-1 rounded-2xl sm:rounded-full hover:bg-[#F7F4EE] transition`}>
           <span className="block text-[10px] sm:text-[10.5px] font-bold uppercase tracking-wider text-[#181614]">
             {lang === 'pl' ? 'Dzielnica' : 'District'}
           </span>
@@ -452,7 +455,7 @@ export const HomePage: React.FC = () => {
 
         <button
           type="submit"
-          className="inline-flex items-center justify-center gap-2 h-10 sm:h-12 px-5 sm:px-6 rounded-full bg-nomad-green hover:bg-nomad-greenDark text-white text-sm font-semibold transition shrink-0 sm:ml-1"
+          className="inline-flex items-center justify-center gap-2 h-10 sm:h-12 px-4 xl:px-6 rounded-full bg-nomad-green hover:bg-nomad-greenDark text-white text-sm font-semibold whitespace-nowrap transition shrink-0 sm:ml-1"
         >
           <Search className="w-4 h-4" />
           <span>{t.home.searchBtn}</span>
@@ -462,9 +465,9 @@ export const HomePage: React.FC = () => {
   );
 
   const renderCommunityRow = () => (
-    <div className="rounded-2xl bg-[#EDF4F0]/80 border border-[#D5E4DC] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-      <div className="flex flex-wrap items-center gap-3.5 text-[#57534E]">
-        <span className="font-semibold text-[#181614]">
+    <div className="rounded-2xl bg-[#EDF4F0]/80 border border-[#D5E4DC] px-3.5 py-2 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 text-xs">
+      <div className="flex flex-wrap lg:flex-nowrap items-center gap-2.5 xl:gap-3.5 text-[#57534E] min-w-0">
+        <span className="font-semibold text-[#181614] whitespace-nowrap">
           {activeFindsCount > 0 ? (
             <>
               {activeFindsCount}{' '}
@@ -481,10 +484,10 @@ export const HomePage: React.FC = () => {
 
         <Link
           to="/map"
-          className="inline-flex items-center gap-2 hover:text-[#181614] transition"
+          className="inline-flex items-center gap-2 hover:text-[#181614] transition whitespace-nowrap"
         >
           {nomads.length > 0 && (
-            <span className="flex -space-x-2">
+            <span className="flex lg:hidden xl:flex -space-x-2 shrink-0">
               {nomads.slice(0, 3).map((n) => (
                 <UserAvatar
                   key={n.id}
@@ -508,7 +511,7 @@ export const HomePage: React.FC = () => {
 
       <Link
         to="/sell"
-        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#181614] hover:bg-nomad-green text-white text-xs font-bold transition shadow-sm"
+        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#181614] hover:bg-nomad-green text-white text-xs font-bold whitespace-nowrap shrink-0 transition shadow-sm"
       >
         <span>{lang === 'pl' ? 'Wystaw przedmiot' : 'List an item'}</span>
         <ArrowRight className="w-3.5 h-3.5" />
@@ -519,13 +522,13 @@ export const HomePage: React.FC = () => {
   return (
     <div className="bg-white text-[#181614] pt-14 sm:pt-16 mobile-bottom-pad">
       {/* MOBILE EDITORIAL ENTRY SCREEN (< md): Clean Editorial Copy + Unobstructed Photo Slideshow + Search & Pillars */}
-      <section className="md:hidden relative bg-gradient-to-b from-[#EFF5F1] via-[#F9FBF9] to-white border-b border-[#DCE7E0] pb-5">
+      <section className="md:hidden relative bg-gradient-to-b from-[#EFF5F1] via-[#F9FBF9] to-white border-b border-[#DCE7E0] pb-3.5">
         {/* A. Clean Editorial Copy Header Above the Photo */}
-        <div className="px-3.5 pt-3.5 pb-3 space-y-2">
+        <div className="px-3.5 pt-3 pb-2.5 space-y-1.5">
           <div className="flex items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[#57534E] min-w-0">
+            <div className="inline-flex items-center gap-1.5 text-[9.5px] font-bold uppercase tracking-[0.11em] text-[#57534E] min-w-0">
               <span className="w-1.5 h-1.5 rounded-full bg-nomad-green shrink-0" />
-              <span className="truncate">{heroEyebrow}</span>
+              <span className="truncate">{lang === 'pl' ? 'Warszawa · Rynek i Wynajem' : 'Warsaw · Buy, Rent & Meet'}</span>
             </div>
 
             <Link
@@ -537,19 +540,16 @@ export const HomePage: React.FC = () => {
             </Link>
           </div>
 
-          <h1 className="font-display text-[1.95rem] leading-[1.04] tracking-[-0.03em] font-bold text-[#181614]">
+          <h1 className="font-display text-[clamp(1.55rem,6.8vw,2rem)] leading-[1.08] tracking-[-0.03em] font-bold text-[#181614]">
             {headlineLead}
             {headlineAccent && (
-              <>
-                {' '}
-                <span className="font-serif-editorial italic font-normal text-nomad-green">
-                  {headlineAccent}
-                </span>
-              </>
+              <span className="block font-serif-editorial italic font-normal text-nomad-green">
+                {headlineAccent}
+              </span>
             )}
           </h1>
 
-          <p className="text-[13px] text-[#57534E] leading-snug line-clamp-2">
+          <p className="text-[13px] text-[#57534E] leading-snug line-clamp-2 min-h-[2.25rem]">
             {heroSubtitle}
           </p>
         </div>
@@ -559,7 +559,7 @@ export const HomePage: React.FC = () => {
           <div
             onTouchStart={onHeroTouchStart}
             onTouchEnd={onHeroTouchEnd}
-            className="relative aspect-[16/10] min-h-[215px] rounded-[24px] overflow-hidden bg-cinema-bg border border-[#E2DCD2] shadow-[0_18px_40px_-18px_rgba(24,22,20,0.28)] flex flex-col justify-between"
+            className="relative aspect-[16/9] min-h-[185px] rounded-[24px] overflow-hidden bg-cinema-bg border border-[#E2DCD2] shadow-[0_18px_40px_-18px_rgba(24,22,20,0.28)] flex flex-col justify-between"
           >
             <div className="absolute inset-0 pointer-events-none">
               <picture className="block w-full h-full">
@@ -570,21 +570,19 @@ export const HomePage: React.FC = () => {
                   className="w-full h-full object-cover"
                 />
               </picture>
-              {motionMode !== 'lofi' && (
-                <picture
-                  className={`absolute inset-0 block w-full h-full transition-opacity duration-1000 ease-in-out ${
-                    scenePlateB ? 'opacity-100' : 'opacity-0'
-                  }`}
-                >
-                  <source srcSet={`${activeScene.plateB}.webp`} type="image/webp" />
-                  <img
-                    src={`${activeScene.plateB}.jpg`}
-                    alt={activeScene.title}
-                    loading="lazy"
-                    className="w-full h-full object-cover"
-                  />
-                </picture>
-              )}
+              <picture
+                className={`absolute inset-0 block w-full h-full transition-opacity duration-1000 ease-in-out ${
+                  scenePlateB ? 'opacity-100' : 'opacity-0'
+                }`}
+              >
+                <source srcSet={`${activeScene.plateB}.webp`} type="image/webp" />
+                <img
+                  src={`${activeScene.plateB}.jpg`}
+                  alt={activeScene.title}
+                  loading="lazy"
+                  className="w-full h-full object-cover"
+                />
+              </picture>
             </div>
 
             <div className="absolute inset-0 bg-gradient-to-t from-cinema-bg/80 via-cinema-bg/15 to-transparent pointer-events-none" />
@@ -596,16 +594,14 @@ export const HomePage: React.FC = () => {
                 <span>52.23° N · {activeScene.eyebrow}</span>
               </span>
 
-              {motionMode !== 'lofi' && (
-                <button
-                  type="button"
-                  onClick={toggleHeroScene}
-                  aria-label={heroScenePaused ? 'Resume scene slideshow' : 'Pause scene slideshow'}
-                  className="w-8 h-8 rounded-full bg-[#141311]/45 backdrop-blur-md border border-white/15 text-white flex items-center justify-center shrink-0"
-                >
-                  {heroScenePaused ? <Play className="w-3 h-3 ml-0.5" /> : <Pause className="w-3 h-3" />}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={toggleHeroScene}
+                aria-label={heroScenePaused ? 'Resume scene slideshow' : 'Pause scene slideshow'}
+                className="w-8 h-8 rounded-full bg-[#141311]/45 backdrop-blur-md border border-white/15 text-white flex items-center justify-center shrink-0"
+              >
+                {heroScenePaused ? <Play className="w-3 h-3 ml-0.5" /> : <Pause className="w-3 h-3" />}
+              </button>
             </div>
 
             {/* Minimal Single-Row Bottom Overlay */}
@@ -614,7 +610,7 @@ export const HomePage: React.FC = () => {
                 to={activeScene.href}
                 className="group inline-flex items-center gap-1.5 text-white min-w-0"
               >
-                <span className="font-display text-[15px] font-bold leading-tight truncate drop-shadow-[0_1px_4px_rgba(0,0,0,0.45)]">
+                <span className="font-display text-[12.5px] sm:text-[15px] font-bold leading-tight truncate drop-shadow-[0_1px_4px_rgba(0,0,0,0.45)]">
                   {activeScene.title}
                 </span>
                 <ArrowRight className="w-3.5 h-3.5 shrink-0 text-white/90" />
@@ -647,7 +643,7 @@ export const HomePage: React.FC = () => {
         </div>
 
         {/* C. Clean Search Bar & Dual CTA Row Below the Photo */}
-        <div className="px-3.5 mt-3">
+        <div className="px-3.5 mt-2.5">
           <div className="rounded-2xl bg-white border border-[#E2DCD2] shadow-[0_10px_28px_-12px_rgba(24,22,20,0.14)] p-1.5 flex items-center gap-2.5">
             <button
               type="button"
@@ -662,8 +658,8 @@ export const HomePage: React.FC = () => {
                   {searchQuery.trim()
                     ? searchQuery
                     : lang === 'pl'
-                      ? 'Czego szukasz w Warszawie?'
-                      : 'Search desks, bikes, monitors...'}
+                      ? 'Szukaj w Warszawie...'
+                      : 'Search Warsaw finds...'}
                 </div>
                 <div className="text-[11px] text-[#717171] truncate leading-tight mt-0.5">
                   {searchDistrict !== 'all'
@@ -693,32 +689,32 @@ export const HomePage: React.FC = () => {
           </div>
         </div>
 
-        <div className="px-3.5 mt-2.5 grid grid-cols-2 gap-2">
+        <div className="px-3.5 mt-2 grid grid-cols-2 gap-2">
           <Link
             to="/marketplace"
-            className="py-2.5 px-3.5 rounded-full bg-nomad-green hover:bg-nomad-greenDark text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition"
+            className="py-2 px-2.5 rounded-full bg-nomad-green hover:bg-nomad-greenDark text-white text-[11.5px] sm:text-xs font-bold whitespace-nowrap inline-flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition"
           >
-            <span>{lang === 'pl' ? 'Przeglądaj oferty' : 'Explore Marketplace'}</span>
-            <ArrowRight className="w-3.5 h-3.5" />
+            <span>{lang === 'pl' ? 'Przeglądaj' : 'Explore'}</span>
+            <ArrowRight className="w-3.5 h-3.5 shrink-0" />
           </Link>
           <Link
             to="/sell"
-            className="py-2.5 px-3.5 rounded-full bg-white border border-[#DDD5C9] hover:border-[#181614] text-[#181614] text-xs font-bold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition"
+            className="py-2 px-2.5 rounded-full bg-white border border-[#DDD5C9] hover:border-[#181614] text-[#181614] text-[11.5px] sm:text-xs font-bold whitespace-nowrap inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition"
           >
-            <PlusCircle className="w-3.5 h-3.5 text-nomad-green" />
-            <span>{lang === 'pl' ? 'Wystaw przedmiot' : 'List an item'}</span>
+            <PlusCircle className="w-3.5 h-3.5 text-nomad-green shrink-0" />
+            <span>{lang === 'pl' ? 'Wystaw rzecz' : 'List an item'}</span>
           </Link>
         </div>
 
         {/* C. 2x2 Quick-Intent Pillar Cards */}
-        <div className="px-3.5 mt-3 grid grid-cols-2 gap-2.5">
+        <div className="px-3.5 mt-2 grid grid-cols-2 gap-2">
           {entryPillars.map((pillar) => {
             const Icon = pillar.icon;
             return (
               <Link
                 key={pillar.to}
                 to={pillar.to}
-                className="rounded-2xl bg-white border border-[#EAE5DC] p-3 shadow-[0_2px_10px_rgba(24,22,20,0.03)] hover:border-[#D6CFC3] active:scale-[0.98] transition flex items-start gap-2.5"
+                className="rounded-2xl bg-white border border-[#EAE5DC] p-2.5 shadow-[0_2px_10px_rgba(24,22,20,0.03)] hover:border-[#D6CFC3] active:scale-[0.98] transition flex items-start gap-2.5"
               >
                 <span className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${pillar.iconBoxClass}`}>
                   <Icon className="w-4 h-4" />
@@ -727,7 +723,7 @@ export const HomePage: React.FC = () => {
                   <div className="text-[13px] font-bold text-[#181614] leading-tight truncate">
                     {pillar.title}
                   </div>
-                  <div className="text-[11px] text-[#6A6A6A] leading-snug mt-0.5 line-clamp-2">
+                  <div className="text-[11px] text-[#6A6A6A] leading-snug mt-0.5 line-clamp-2 min-h-[1.875rem]">
                     {pillar.subtitle}
                   </div>
                 </div>
@@ -737,8 +733,8 @@ export const HomePage: React.FC = () => {
         </div>
 
         {/* D. Compact Trust & Community Proof Bar */}
-        <div className="px-3.5 mt-2.5">
-          <div className="rounded-2xl bg-[#EDF4F0]/80 border border-[#D5E4DC] px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-xs">
+        <div className="px-3.5 mt-2">
+          <div className="rounded-2xl bg-[#EDF4F0]/80 border border-[#D5E4DC] px-3.5 py-2 flex items-center justify-between gap-2.5 text-xs">
             <div className="flex items-center gap-2.5 min-w-0">
               {nomads.length > 0 && (
                 <span className="flex -space-x-2 shrink-0">
@@ -758,7 +754,7 @@ export const HomePage: React.FC = () => {
                   : lang === 'pl'
                     ? '18 dzielnic'
                     : '18 districts'}{' '}
-                · {lang === 'pl' ? 'Odbiór metro' : 'Metro handover'}
+                · {lang === 'pl' ? 'Metro' : 'Metro'}
               </span>
             </div>
 
@@ -772,29 +768,26 @@ export const HomePage: React.FC = () => {
 
       {/* SECTION 1 — WARM EDITORIAL + VIDEO HERO (Tablet & Desktop md+) */}
       <section className="hidden md:block relative bg-gradient-to-b from-[#EFF5F1] via-[#F9FBF9] to-white border-b border-[#DCE7E0]">
-        <div className="max-w-[1440px] mx-auto px-5 md:px-6 lg:px-10 pt-6 pb-8 lg:pt-9 lg:pb-12">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-5 lg:gap-10 items-stretch">
+        <div className="max-w-[1440px] mx-auto px-5 md:px-6 lg:px-10 pt-4 pb-5 lg:pt-5 lg:pb-6">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-5 lg:gap-8 xl:gap-10 items-stretch">
             {/* Left Column: Editorial Typography & Tablet/Desktop Actions */}
-            <div className="md:col-span-7 lg:col-span-6 flex flex-col justify-between gap-5 py-0.5 lg:py-1">
-              <div className="space-y-3 sm:space-y-4">
+            <div className="md:col-span-7 lg:col-span-6 flex flex-col justify-between gap-3.5 xl:gap-4 py-0.5 lg:py-1">
+              <div className="space-y-2.5">
                 <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/85 border border-[#E6DFD3] shadow-[0_2px_8px_rgba(24,22,20,0.04)] text-[10.5px] sm:text-[11px] font-bold uppercase tracking-[0.14em] text-[#57534E] w-fit">
                   <span className="w-1.5 h-1.5 rounded-full bg-nomad-green shrink-0" />
                   <span>{heroEyebrow}</span>
                 </div>
 
-                <h1 className="font-display text-[2.35rem] lg:text-[3.35rem] xl:text-[3.65rem] font-bold leading-[1.04] tracking-[-0.03em] text-[#181614]">
+                <h1 className="font-display text-[clamp(1.75rem,2.85vw,2.95rem)] font-bold leading-[1.05] tracking-[-0.03em] text-[#181614]">
                   {headlineLead}
                   {headlineAccent && (
-                    <>
-                      {' '}
-                      <span className="font-serif-editorial italic font-normal text-nomad-green">
-                        {headlineAccent}
-                      </span>
-                    </>
+                    <span className="block font-serif-editorial italic font-normal text-nomad-green">
+                      {headlineAccent}
+                    </span>
                   )}
                 </h1>
 
-                <p className="text-[15px] sm:text-base text-[#57534E] leading-relaxed max-w-xl">
+                <p className="text-[13.5px] xl:text-[14.5px] text-[#57534E] leading-snug max-w-xl md:min-h-[3.75rem] xl:min-h-[2.6rem]">
                   {heroSubtitle}
                 </p>
               </div>
@@ -835,10 +828,10 @@ export const HomePage: React.FC = () => {
               </div>
 
               {/* Desktop-only Integrated Search Controls, Value Bento Strip & Live Community Row */}
-              <div className="hidden lg:flex lg:flex-col lg:gap-4">
+              <div className="hidden lg:flex lg:flex-col lg:gap-3">
                 <div className="space-y-2">
                   {renderHeroModeTabs()}
-                  {renderHeroSearchForm('sm:w-44 xl:w-52')}
+                  {renderHeroSearchForm('sm:w-44 lg:w-[192px] xl:w-52')}
                   <div className="flex flex-wrap items-center gap-1.5 pt-1">
                     <span className="text-[11px] font-semibold text-[#78716C] mr-0.5">
                       {lang === 'pl' ? 'Popularne:' : 'Popular:'}
@@ -867,7 +860,7 @@ export const HomePage: React.FC = () => {
                       <Link
                         key={pillar.to}
                         to={pillar.to}
-                        className="group rounded-2xl bg-white/90 border border-[#E6DFD3] hover:border-[#CFC6B8] hover:-translate-y-0.5 hover:shadow-[0_10px_24px_-12px_rgba(24,22,20,0.16)] p-3.5 transition-all flex flex-col gap-2.5"
+                        className="group rounded-2xl bg-white/90 border border-[#E6DFD3] hover:border-[#CFC6B8] hover:-translate-y-0.5 hover:shadow-[0_10px_24px_-12px_rgba(24,22,20,0.16)] p-2.5 xl:p-3 transition-all flex flex-col gap-2"
                       >
                         <div className="flex items-center justify-between">
                           <span className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${pillar.iconBoxClass}`}>
@@ -879,7 +872,7 @@ export const HomePage: React.FC = () => {
                           <div className="text-[13px] font-bold text-[#181614] leading-tight truncate">
                             {pillar.title}
                           </div>
-                          <div className="text-[11.5px] text-[#6A6A6A] leading-snug mt-0.5 line-clamp-2">
+                          <div className="text-[11px] xl:text-[11.5px] text-[#6A6A6A] leading-snug mt-0.5 line-clamp-2 min-h-[1.95rem]">
                             {pillar.subtitle}
                           </div>
                         </div>
@@ -897,7 +890,7 @@ export const HomePage: React.FC = () => {
               <div
                 onTouchStart={onHeroTouchStart}
                 onTouchEnd={onHeroTouchEnd}
-                className="relative h-full min-h-[300px] md:min-h-[320px] lg:min-h-[490px] rounded-[24px] lg:rounded-[28px] overflow-hidden bg-cinema-bg border border-[#E2DCD2] shadow-[0_24px_56px_-22px_rgba(24,22,20,0.28)]"
+                className="relative h-full min-h-[280px] md:min-h-[300px] lg:min-h-[410px] xl:min-h-[430px] rounded-[24px] lg:rounded-[28px] overflow-hidden bg-cinema-bg border border-[#E2DCD2] shadow-[0_24px_56px_-22px_rgba(24,22,20,0.28)]"
               >
                 <div className="absolute inset-0 pointer-events-none">
                   <picture className="block w-full h-full">
@@ -908,21 +901,19 @@ export const HomePage: React.FC = () => {
                       className="w-full h-full object-cover"
                     />
                   </picture>
-                  {motionMode !== 'lofi' && (
-                    <picture
-                      className={`absolute inset-0 block w-full h-full transition-opacity duration-1000 ease-in-out ${
-                        scenePlateB ? 'opacity-100' : 'opacity-0'
-                      }`}
-                    >
-                      <source srcSet={`${activeScene.plateB}.webp`} type="image/webp" />
-                      <img
-                        src={`${activeScene.plateB}.jpg`}
-                        alt={activeScene.title}
-                        loading="lazy"
-                        className="w-full h-full object-cover"
-                      />
-                    </picture>
-                  )}
+                  <picture
+                    className={`absolute inset-0 block w-full h-full transition-opacity duration-1000 ease-in-out ${
+                      scenePlateB ? 'opacity-100' : 'opacity-0'
+                    }`}
+                  >
+                    <source srcSet={`${activeScene.plateB}.webp`} type="image/webp" />
+                    <img
+                      src={`${activeScene.plateB}.jpg`}
+                      alt={activeScene.title}
+                      loading="lazy"
+                      className="w-full h-full object-cover"
+                    />
+                  </picture>
                 </div>
 
                 <div className="absolute inset-0 bg-gradient-to-t from-cinema-bg/80 via-cinema-bg/15 to-transparent pointer-events-none" />
@@ -934,23 +925,21 @@ export const HomePage: React.FC = () => {
                     52.23° N · {activeScene.eyebrow}
                   </span>
 
-                  {motionMode !== 'lofi' && (
-                    <button
-                      type="button"
-                      onClick={toggleHeroScene}
-                      aria-label={heroScenePaused ? 'Resume scene slideshow' : 'Pause scene slideshow'}
-                      className="w-9 h-9 rounded-full bg-[#141311]/50 hover:bg-[#141311]/80 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition"
-                    >
-                      {heroScenePaused ? <Play className="w-3.5 h-3.5 ml-0.5" /> : <Pause className="w-3.5 h-3.5" />}
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={toggleHeroScene}
+                    aria-label={heroScenePaused ? 'Resume scene slideshow' : 'Pause scene slideshow'}
+                    className="w-9 h-9 rounded-full bg-[#141311]/50 hover:bg-[#141311]/80 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition"
+                  >
+                    {heroScenePaused ? <Play className="w-3.5 h-3.5 ml-0.5" /> : <Pause className="w-3.5 h-3.5" />}
+                  </button>
                 </div>
 
                 {/* Bottom Overlay Caption + Chapter Switcher */}
                 <div className="absolute bottom-4 inset-x-4 sm:bottom-6 sm:inset-x-6 flex flex-col xl:flex-row xl:items-end justify-between gap-3 lg:gap-4">
-                  <div className="space-y-2 max-w-md text-white">
-                    <Link to={activeScene.href} className="inline-flex items-center gap-1.5 group">
-                      <h2 className="font-display text-base md:text-[17px] lg:text-2xl font-bold leading-tight tracking-tight drop-shadow-[0_1px_4px_rgba(0,0,0,0.45)] group-hover:underline underline-offset-2">
+                  <div className="space-y-2 max-w-md min-w-0 text-white">
+                    <Link to={activeScene.href} className="inline-flex items-center gap-1.5 min-w-0 max-w-full group">
+                      <h2 className="font-display text-[15px] lg:text-2xl font-bold leading-tight tracking-tight truncate lg:whitespace-normal drop-shadow-[0_1px_4px_rgba(0,0,0,0.45)] group-hover:underline underline-offset-2">
                         {activeScene.title}
                       </h2>
                       <ArrowRight className="w-4 h-4 shrink-0 lg:hidden text-white/90" />
@@ -1022,7 +1011,7 @@ export const HomePage: React.FC = () => {
                         <div className="text-[13px] font-bold text-[#181614] leading-tight truncate">
                           {pillar.title}
                         </div>
-                        <div className="text-[11px] text-[#6A6A6A] leading-snug mt-0.5 line-clamp-2">
+                        <div className="text-[11px] text-[#6A6A6A] leading-snug mt-0.5 line-clamp-2 min-h-[1.95rem]">
                           {pillar.subtitle}
                         </div>
                       </div>
@@ -1040,7 +1029,7 @@ export const HomePage: React.FC = () => {
       {/* SECTION 2 — STICKY AIRBNB CATEGORY ICON BAR */}
       <div className="sticky top-14 sm:top-16 z-30 bg-white/95 backdrop-blur-sm border-b border-[#EBEBEB]">
         <div className="max-w-[1440px] mx-auto px-3.5 sm:px-6 lg:px-10 flex items-center justify-between gap-2.5 sm:gap-4">
-          <div className="flex items-center gap-5 sm:gap-8 overflow-x-auto no-scrollbar mobile-scroll-fade pr-4">
+          <div className="flex-1 min-w-0 flex items-center gap-4 sm:gap-5 lg:gap-7 overflow-x-auto no-scrollbar tablet-scroll-fade pr-6">
             {HOME_CATEGORIES.map((cat) => {
               const Icon = cat.icon;
               const active = activeCategory === cat.id;
@@ -1065,24 +1054,24 @@ export const HomePage: React.FC = () => {
           </div>
 
           <div className="hidden md:flex items-center gap-2 shrink-0">
-            <button
+              <button
               type="button"
               onClick={() => setFitsInMetroOnly((v) => !v)}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold transition ${
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold whitespace-nowrap transition ${
                 fitsInMetroOnly
                   ? 'border-[#222222] bg-[#F7F7F7] text-[#222222]'
                   : 'border-[#DDDDDD] bg-white text-[#222222] hover:border-[#222222]'
               }`}
             >
-              <TrainFront className="w-3.5 h-3.5" />
+              <TrainFront className="w-3.5 h-3.5 shrink-0" />
               {t.market.fitsMetro}
             </button>
 
             <Link
               to={marketplaceFilterHref}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#DDDDDD] hover:border-[#222222] bg-white text-xs font-semibold text-[#222222] transition"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#DDDDDD] hover:border-[#222222] bg-white text-xs font-semibold text-[#222222] whitespace-nowrap transition"
             >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
               {t.market.filters}
             </Link>
           </div>
@@ -1514,7 +1503,7 @@ export const HomePage: React.FC = () => {
                           minute: '2-digit',
                         })}
                       </div>
-                      <h3 className="text-[15px] font-semibold text-[#222222] leading-snug group-hover:underline underline-offset-2">
+                      <h3 className="text-[15px] font-semibold text-[#222222] leading-snug line-clamp-2 min-h-[2.6rem] group-hover:underline underline-offset-2">
                         {pickLang(ev.title_en, ev.title_pl, lang)}
                       </h3>
                       <div className="text-[13px] text-[#6A6A6A]">
@@ -1563,10 +1552,10 @@ export const HomePage: React.FC = () => {
                       <div className="text-xs font-medium text-[#6A6A6A]">
                         {translateJournalCategory(art.category, lang)} · {art.read_minutes} {t.journal.minRead}
                       </div>
-                      <h3 className="font-serif-editorial text-[19px] font-semibold text-[#222222] leading-snug group-hover:underline underline-offset-2">
+                      <h3 className="font-serif-editorial text-[19px] font-semibold text-[#222222] leading-snug line-clamp-2 min-h-[3.1rem] group-hover:underline underline-offset-2">
                         {pickLang(art.title_en, art.title_pl, lang)}
                       </h3>
-                      <p className="text-[13px] text-[#6A6A6A] line-clamp-2 leading-relaxed">
+                      <p className="text-[13px] text-[#6A6A6A] line-clamp-2 min-h-[2.5rem] leading-relaxed">
                         {pickLang(art.excerpt_en, art.excerpt_pl, lang)}
                       </p>
                     </div>
@@ -1584,7 +1573,7 @@ export const HomePage: React.FC = () => {
           {[
             {
               icon: ShieldCheck,
-              title: lang === 'pl' ? 'Rejestr przekazania i bezpieczny odbiór' : 'Handover Record & Safe Pickup',
+              title: lang === 'pl' ? 'Bezpieczny odbiór i rejestr' : 'Handover Record & Safe Pickup',
               desc:
                 lang === 'pl'
                   ? 'Sprawdź przedmiot osobiście przy odbiorze i potwierdź przekazanie przed wypłatą.'
@@ -1600,7 +1589,7 @@ export const HomePage: React.FC = () => {
             },
             {
               icon: MapPin,
-              title: lang === 'pl' ? '6 bezpiecznych punktów kampusowych' : '6 Safe Campus Handover Hubs',
+              title: lang === 'pl' ? '6 punktów przy kampusach' : '6 Safe Campus Handover Hubs',
               desc:
                 lang === 'pl'
                   ? 'Dzienne wymiany przy UW, Politechnice, SGH, Świętokrzyskiej, SWPS oraz SGGW.'
@@ -1615,7 +1604,7 @@ export const HomePage: React.FC = () => {
                 </span>
                 <div className="space-y-1">
                   <h3 className="text-[15px] font-semibold text-[#222222]">{item.title}</h3>
-                  <p className="text-[13.5px] text-[#6A6A6A] leading-relaxed">{item.desc}</p>
+                  <p className="text-[13.5px] text-[#6A6A6A] leading-relaxed min-h-[3.85rem] md:min-h-[2.75rem]">{item.desc}</p>
                 </div>
               </div>
             );

@@ -26,6 +26,7 @@ export const EventDetailPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [attendees, setAttendees] = useState<Array<{ id: number; name: string; avatar_url: string; current_district: string }>>([]);
   const [reviews, setReviews] = useState<Review[]>([]);
+  const [canReview, setCanReview] = useState(false);
   const [revRating, setRevRating] = useState(5);
   const [revComment, setRevComment] = useState('');
   const [submittingRev, setSubmittingRev] = useState(false);
@@ -44,8 +45,9 @@ export const EventDetailPage: React.FC = () => {
   const [reporting, setReporting] = useState(false);
 
   const loadEventDetail = async () => {
-    const res = await api<{ event: NomadyEvent; attendees: typeof attendees; reviews: Review[] }>(`/api/events/${id}`);
+    const res = await api<{ event: NomadyEvent; can_review?: boolean; attendees: typeof attendees; reviews: Review[] }>(`/api/events/${id}`);
     setEvent(res.event);
+    setCanReview(Boolean(res.can_review));
     setAttendees(res.attendees || []);
     setReviews(res.reviews || []);
     setEditTitleEn(res.event.title_en || '');
@@ -63,7 +65,7 @@ export const EventDetailPage: React.FC = () => {
     loadEventDetail()
       .catch(() => setEvent(null))
       .finally(() => setLoading(false));
-  }, [id]);
+  }, [id, user?.id]);
 
   useEffect(() => {
     if (!editOpen && !reportOpen) return;
@@ -317,6 +319,12 @@ export const EventDetailPage: React.FC = () => {
                       ? 'Jesteś organizatorem tego wydarzenia — nie możesz dodawać opinii o własnym spotkaniu.'
                       : 'You are the organizer of this event and cannot review your own gathering.'}
                   </div>
+                ) : !canReview ? (
+                  <div className="p-3 rounded-2xl bg-surface-bg border border-surface-border text-xs text-ink-secondary">
+                    {lang === 'pl'
+                      ? 'Tylko zweryfikowani uczestnicy z aktywną rezerwacją (RSVP) mogą dodać opinię o wydarzeniu.'
+                      : 'Only verified attendees with an RSVP reservation can review this event.'}
+                  </div>
                 ) : (
                   <form onSubmit={handleReviewSubmit} className="space-y-3 pt-2">
                     <div className="flex items-center gap-3">
@@ -414,7 +422,9 @@ export const EventDetailPage: React.FC = () => {
                     : event.user_rsvp
                       ? t.events.cancelRsvp
                       : event.price_pln > 0
-                        ? `${t.events.rsvpNow} · ${formatMoney(event.price_pln, currency, eurRate)}`
+                        ? lang === 'pl'
+                          ? `Rezerwuj miejsce · Płatność na miejscu (${formatMoney(event.price_pln, currency, eurRate)})`
+                          : `Reserve Spot · Pay at Door (${formatMoney(event.price_pln, currency, eurRate)})`
                         : t.events.rsvpNow}
                 </button>
 

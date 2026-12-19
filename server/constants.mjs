@@ -29,6 +29,7 @@ export const WARSAW_DISTRICTS = [
   { name: 'Ursus', lat: 52.1965, lng: 20.8842, vibe_en: 'SKM Fast Rail West', vibe_pl: 'Szybka kolej SKM na zachód' },
   { name: 'Wawer', lat: 52.2089, lng: 21.1572, vibe_en: 'Pine Villas & Riverside', vibe_pl: 'Wille wśród sosen nad Wisłą' },
   { name: 'Rembertów', lat: 52.2611, lng: 21.1636, vibe_en: 'Quiet East & ASzWoj', vibe_pl: 'Spokojny wschód i ASzWoj' },
+  { name: 'Wesoła', lat: 52.2535, lng: 21.2297, vibe_en: 'Green East & SKM Rail', vibe_pl: 'Zielony wschód i kolej SKM' },
 ];
 
 export const SAFE_HANDOVER_HUBS = [
@@ -104,7 +105,7 @@ export const DEFAULT_SITE_SETTINGS = {
   announcement_enabled: false,
   announcement_en: 'Warsaw · Peer-to-peer marketplace & verified campus handover hubs',
   announcement_pl: 'Warszawa · Sąsiedzki rynek i bezpieczne punkty odbioru',
-  commission_rate: 0,
+  commission_rate: 3,
   eur_rate: 4.3,
   legal_name: 'Nomady spółka z ograniczoną odpowiedzialnością',
   legal_address: '',
@@ -119,6 +120,7 @@ export const DEFAULT_SITE_SETTINGS = {
   contact_email: 'hello@thenomady.com',
   partners_email: 'partners@thenomady.com',
   social_instagram: 'https://www.instagram.com/thenomady.pl/',
+  social_facebook: 'https://www.facebook.com/share/1dTUL1PSf6/?mibextid=wwXIfr',
   support_hours: 'Mon – Fri, 09:00 – 18:00 CET',
   payment_provider_name: '',
   terms_effective_date: '',

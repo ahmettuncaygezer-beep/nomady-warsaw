@@ -48,6 +48,7 @@ export const ListingDetailPage: React.FC = () => {
 
   const [listing, setListing] = useState<Listing | null>(null);
   const [reviews, setReviews] = useState<Review[]>([]);
+  const [canReview, setCanReview] = useState(false);
   const [bookedRanges, setBookedRanges] = useState<Array<{ rent_start: string; rent_end: string }>>([]);
   const [breakdown, setBreakdown] = useState({ accuracy: 5, communication: 5, handover: 5, value: 5 });
   const [hubs, setHubs] = useState<HandoverHub[]>([]);
@@ -90,12 +91,14 @@ export const ListingDetailPage: React.FC = () => {
       const res = await api<{
         listing: Listing;
         reviews: Review[];
+        can_review?: boolean;
         bookedRanges: Array<{ rent_start: string; rent_end: string }>;
         breakdown: { accuracy: number; communication: number; handover: number; value: number };
         hubs: HandoverHub[];
       }>(`/api/listings/${id}`);
       setListing(res.listing);
       setReviews(res.reviews || []);
+      setCanReview(Boolean(res.can_review));
       setBookedRanges(res.bookedRanges || []);
       setBreakdown(res.breakdown);
       setHubs(res.hubs || []);
@@ -110,7 +113,13 @@ export const ListingDetailPage: React.FC = () => {
 
   useEffect(() => {
     loadDetail();
-  }, [id]);
+  }, [id, user?.id]);
+
+  useEffect(() => {
+    if (!loading && listing && window.location.hash === '#reviews') {
+      document.getElementById('reviews')?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [loading, listing]);
 
   const imageCount = listing?.images?.length ? listing.images.length : 1;
   useEffect(() => {
@@ -185,7 +194,7 @@ export const ListingDetailPage: React.FC = () => {
     return Math.floor(days / 30) * effMonthly + costUpTo30(days % 30);
   })();
 
-  const commissionPct = Number(siteSettings?.commission_rate || 0) / 100;
+  const commissionPct = Number(siteSettings?.commission_rate ?? 3) / 100;
   const subtotalPln = selectedTxMode === 'rent' ? rentPricePln : listing.price_pln;
   const depositPln = selectedTxMode === 'rent' ? listing.deposit_pln : 0;
   const platformFeePln = Math.round(subtotalPln * commissionPct * 100) / 100;
@@ -401,7 +410,10 @@ export const ListingDetailPage: React.FC = () => {
                   src={img}
                   alt={`${title} ${idx + 1}`}
                   onError={(e) => {
-                    e.currentTarget.src = '/media/products/prod_01.jpg';
+                    if (!e.currentTarget.dataset.fb) {
+                      e.currentTarget.dataset.fb = '1';
+                      e.currentTarget.src = '/media/products/prod_01.jpg';
+                    }
                   }}
                   className="w-full h-full object-cover"
                 />
@@ -547,24 +559,26 @@ export const ListingDetailPage: React.FC = () => {
             </button>
           </div>
           {listing.mode === 'both' && (
-            <div className="grid grid-cols-2 p-1 rounded-xl bg-surface-muted">
+            <div className="grid grid-cols-2 p-1 rounded-xl bg-surface-muted gap-1">
               <button
                 type="button"
                 onClick={() => setSelectedTxMode('buy')}
-                className={`py-2 rounded-lg text-xs font-bold transition ${
+                className={`px-2 py-2 rounded-lg text-xs font-bold transition flex flex-wrap items-center justify-center gap-x-1 leading-tight text-center ${
                   selectedTxMode === 'buy' ? 'bg-white shadow-sm text-ink-primary' : 'text-ink-secondary'
                 }`}
               >
-                {t.detail.buyOption} · {formatMoney(listing.price_pln, currency, eurRate)}
+                <span>{t.detail.buyOption}</span>
+                <span className="whitespace-nowrap">· {formatMoney(listing.price_pln, currency, eurRate)}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setSelectedTxMode('rent')}
-                className={`py-2 rounded-lg text-xs font-bold transition ${
+                className={`px-2 py-2 rounded-lg text-xs font-bold transition flex flex-wrap items-center justify-center gap-x-1 leading-tight text-center ${
                   selectedTxMode === 'rent' ? 'bg-white shadow-sm text-ink-primary' : 'text-ink-secondary'
                 }`}
               >
-                {t.detail.rentOption} · {formatMoney(daily, currency, eurRate)}{t.market.perDay}
+                <span>{t.detail.rentOption}</span>
+                <span className="whitespace-nowrap">· {formatMoney(daily, currency, eurRate)}{t.market.perDay}</span>
               </button>
             </div>
           )}
@@ -658,11 +672,17 @@ export const ListingDetailPage: React.FC = () => {
                 )}
                 <div className="pt-2 border-t border-surface-border grid grid-cols-2 gap-2 text-xs">
                   <div>
-                    <div className="font-extrabold text-sm">{Number(listing.seller_rating_avg || 5).toFixed(2)} ★</div>
+                    <div className="font-extrabold text-sm">
+                      {Number(listing.seller_rating_count || 0) > 0
+                        ? `${Number(listing.seller_rating_avg).toFixed(2)} ★`
+                        : lang === 'pl' ? 'Nowy' : 'New'}
+                    </div>
                     <div className="text-ink-muted">{lang === 'pl' ? 'Ocena' : 'Rating'}</div>
                   </div>
                   <div>
-                    <div className="font-extrabold text-sm">{listing.seller_response_rate || 99}%</div>
+                    <div className="font-extrabold text-sm">
+                      {Number(listing.seller_response_rate || 0) > 0 ? `${listing.seller_response_rate}%` : '—'}
+                    </div>
                     <div className="text-ink-muted">{t.detail.responseRate}</div>
                   </div>
                 </div>
@@ -756,17 +776,23 @@ export const ListingDetailPage: React.FC = () => {
                 ))}
               </div>
 
-              {/* Write Review Form */}
+              {/* Write Review Form (EU Omnibus verified transactions only) */}
               {isOwner ? (
                 <div className="pt-4 border-t border-surface-border text-xs text-ink-muted">
                   {lang === 'pl'
                     ? 'To jest Twoje ogłoszenie — nie możesz wystawiać opinii o własnym przedmiocie.'
                     : 'This is your own listing — owners cannot review their own items.'}
                 </div>
+              ) : !canReview ? (
+                <div className="pt-4 border-t border-surface-border text-xs text-ink-secondary bg-surface-bg/70 p-3.5 rounded-2xl border">
+                  {lang === 'pl'
+                    ? 'Zgodnie z dyrektywą UE Omnibus opinie mogą dodawać wyłącznie zweryfikowani kupujący/najemcy z potwierdzonym lub zakończonym zamówieniem tej oferty (jedna opinia na zamówienie).'
+                    : 'Under EU Omnibus rules, reviews can only be posted by verified buyers or renters with a confirmed or completed Nomady order for this item (one review per item).'}
+                </div>
               ) : (
                 <form onSubmit={handleSubmitReview} className="pt-4 border-t border-surface-border space-y-3">
                 <h4 className="font-display font-bold text-sm">{t.detail.leaveReview}</h4>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs items-end">
                   {[
                     { label: lang === 'pl' ? 'Ogólna' : 'Overall', val: revRating, set: setRevRating },
                     { label: t.detail.accuracy, val: revAccuracy, set: setRevAccuracy },
@@ -774,14 +800,14 @@ export const ListingDetailPage: React.FC = () => {
                     { label: t.detail.handover, val: revHandover, set: setRevHandover },
                     { label: t.detail.value, val: revValue, set: setRevValue },
                   ].map((s) => (
-                    <div key={s.label} className="block">
-                      <span className="text-[11px] text-ink-muted block mb-1">{s.label}</span>
+                    <div key={s.label} className="flex flex-col justify-between h-full gap-1.5">
+                      <span className="text-[11px] text-ink-muted leading-tight block">{s.label}</span>
                       <CustomSelect
                         value={String(s.val)}
                         onChange={(v) => s.set(Number(v))}
                         searchable={false}
                         minMenuWidth={100}
-                        triggerClassName="w-full px-2.5 py-1.5 rounded-xl border border-surface-border bg-white font-bold text-xs text-ink-primary"
+                        triggerClassName="w-full h-9 px-2.5 rounded-xl border border-surface-border bg-white font-bold text-xs text-ink-primary"
                         options={[5, 4, 3, 2, 1].map((n) => ({ value: String(n), label: `${n} ★` }))}
                       />
                     </div>
@@ -824,28 +850,30 @@ export const ListingDetailPage: React.FC = () => {
           </div>
 
           {/* Right Sticky Airbnb Checkout / Rent Card */}
-          <div id="booking-card" className="lg:col-span-5 lg:sticky lg:top-28 space-y-3 scroll-mt-24">
-            <div className="p-4 sm:p-6 rounded-3xl bg-white border border-surface-border shadow-airbnb space-y-5">
+          <div id="booking-card" className="lg:col-span-5 lg:sticky lg:top-[108px] lg:max-h-[calc(100vh-7.25rem)] lg:overflow-y-auto no-scrollbar space-y-2 scroll-mt-24">
+            <div className="p-4 sm:p-5 rounded-3xl bg-white border border-surface-border shadow-airbnb space-y-3">
               {/* Mode switcher if 'both' */}
               {listing.mode === 'both' && (
-                <div className="grid grid-cols-2 p-1 rounded-2xl bg-surface-muted">
+                <div className="grid grid-cols-2 p-1 rounded-2xl bg-surface-muted gap-1">
                   <button
                     type="button"
                     onClick={() => setSelectedTxMode('buy')}
-                    className={`py-2 rounded-xl text-xs font-bold transition ${
+                    className={`px-2 py-2 rounded-xl text-xs font-bold transition flex flex-wrap items-center justify-center gap-x-1 leading-tight text-center ${
                       selectedTxMode === 'buy' ? 'bg-white shadow-sm text-ink-primary' : 'text-ink-secondary'
                     }`}
                   >
-                    {t.detail.buyOption} · {formatMoney(listing.price_pln, currency, eurRate)}
+                    <span>{t.detail.buyOption}</span>
+                    <span className="whitespace-nowrap">· {formatMoney(listing.price_pln, currency, eurRate)}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setSelectedTxMode('rent')}
-                    className={`py-2 rounded-xl text-xs font-bold transition ${
+                    className={`px-2 py-2 rounded-xl text-xs font-bold transition flex flex-wrap items-center justify-center gap-x-1 leading-tight text-center ${
                       selectedTxMode === 'rent' ? 'bg-white shadow-sm text-ink-primary' : 'text-ink-secondary'
                     }`}
                   >
-                    {t.detail.rentOption} · {formatMoney(daily, currency, eurRate)}{t.market.perDay}
+                    <span>{t.detail.rentOption}</span>
+                    <span className="whitespace-nowrap">· {formatMoney(daily, currency, eurRate)}{t.market.perDay}</span>
                   </button>
                 </div>
               )}
@@ -855,7 +883,7 @@ export const ListingDetailPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setFeePopover((v) => !v)}
-                    className="font-display text-3xl font-extrabold underline decoration-dotted underline-offset-4"
+                    className="font-display text-2xl sm:text-3xl font-extrabold underline decoration-dotted underline-offset-4"
                   >
                     {formatMoney(totalPln, currency, eurRate)}
                   </button>
@@ -874,7 +902,7 @@ export const ListingDetailPage: React.FC = () => {
               </div>
 
               {selectedTxMode === 'rent' && (
-                <div className="space-y-3">
+                <div className="space-y-2">
                   <RentalRangePicker
                     startDate={rentStart}
                     endDate={rentEnd}
@@ -887,7 +915,7 @@ export const ListingDetailPage: React.FC = () => {
                     lang={lang}
                   />
                   {bookedRanges.length > 0 && (
-                    <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2.5">
+                    <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2">
                       {lang === 'pl' ? 'Zajęte terminy: ' : 'Booked dates: '}
                       {bookedRanges.map((b) => `${b.rent_start} → ${b.rent_end}`).join(', ')}
                     </div>
@@ -896,8 +924,8 @@ export const ListingDetailPage: React.FC = () => {
               )}
 
               {/* Transparent Price Breakdown */}
-              <div className={`p-4 rounded-2xl bg-surface-bg border border-surface-border space-y-2 text-xs ${feePopover ? 'ring-2 ring-nomad-green' : ''}`}>
-                <div className="font-bold uppercase tracking-wider text-ink-muted">{t.detail.priceBreakdown}</div>
+              <div className={`p-3 rounded-2xl bg-surface-bg border border-surface-border space-y-1.5 text-xs ${feePopover ? 'ring-2 ring-nomad-green' : ''}`}>
+                <div className="font-bold uppercase tracking-wider text-ink-muted text-[10.5px]">{t.detail.priceBreakdown}</div>
                 <div className="flex justify-between">
                   <span>{t.detail.itemTotal}</span>
                   <span className="font-bold">{formatMoney(subtotalPln, currency, eurRate)}</span>
@@ -914,14 +942,91 @@ export const ListingDetailPage: React.FC = () => {
                     <span className="font-bold">{formatMoney(platformFeePln, currency, eurRate)}</span>
                   </div>
                 )}
-                <div className="pt-2 border-t border-surface-border flex justify-between text-sm font-extrabold">
+                <div className="pt-1.5 border-t border-surface-border flex justify-between text-sm font-extrabold">
                   <span>{t.detail.totalDue}</span>
                   <span>{formatMoney(totalPln, currency, eurRate)}</span>
                 </div>
               </div>
 
+              {/* Action Buttons (always above legal disclosure so CTAs stay visible in viewport) */}
+              <div className="space-y-2">
+                {isOwner ? (
+                  <>
+                    <Link
+                      to="/dashboard"
+                      className="w-full py-3 rounded-2xl bg-surface-muted text-ink-primary font-bold text-sm flex items-center justify-center"
+                    >
+                      {lang === 'pl' ? 'To Twoje ogłoszenie · Zarządzaj w panelu' : 'Your Listing · Manage in Passport'}
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={handleMessageSeller}
+                      className="w-full py-2.5 rounded-xl bg-white hover:bg-surface-muted border border-surface-border font-bold text-xs flex items-center justify-center gap-2 transition"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      {t.detail.messageSeller}
+                    </button>
+                  </>
+                ) : isUnavailable ? (
+                  <>
+                    <div className="w-full py-3 rounded-2xl bg-surface-muted text-ink-muted font-bold text-sm text-center">
+                      {lang === 'pl' ? 'Przedmiot niedostępny / Sprzedany' : 'Sold / Currently Unavailable'}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleMessageSeller}
+                      className="w-full py-2.5 rounded-xl bg-white hover:bg-surface-muted border border-surface-border font-bold text-xs flex items-center justify-center gap-2 transition"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      {t.detail.messageSeller}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {(invalidRentDates || rentConflict) && (
+                      <div className="p-2 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700">
+                        {pastRentDate
+                          ? lang === 'pl' ? 'Data rozpoczęcia wynajmu nie może być z przeszłości.' : 'Rental start date cannot be in the past.'
+                          : invalidRentDates
+                            ? lang === 'pl' ? 'Data zwrotu musi być późniejsza niż odbioru.' : 'Return date must be after start date.'
+                            : lang === 'pl' ? 'Wybrane daty nakładają się z inną rezerwacją.' : 'Selected dates overlap an existing booking.'}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      disabled={invalidRentDates || rentConflict}
+                      onClick={() => handleReserve(true)}
+                      className="w-full py-3 rounded-2xl bg-nomad-green hover:bg-nomad-greenDark text-white font-bold text-sm transition shadow-md flex items-center justify-center gap-2 disabled:opacity-45"
+                    >
+                      <ShoppingCart className="w-4 h-4" />
+                      {t.detail.reserveNow}
+                    </button>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={invalidRentDates || rentConflict}
+                        onClick={() => handleReserve(false)}
+                        className="w-full py-2.5 px-3 rounded-xl bg-surface-bg hover:bg-surface-muted border border-surface-border font-bold text-xs whitespace-nowrap transition disabled:opacity-45"
+                      >
+                        {t.detail.addToCart}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleMessageSeller}
+                        className="w-full py-2.5 px-3 rounded-xl bg-white hover:bg-surface-muted border border-surface-border font-bold text-xs flex items-center justify-center gap-1.5 whitespace-nowrap transition"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{t.detail.messageSeller}</span>
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <p className="text-[10.5px] text-center text-ink-muted leading-snug">{t.detail.noChargeYet}</p>
+
               {/* Poland Omnibus Seller Status Disclosure (C2C vs B2C) */}
-              <div className="p-3 rounded-2xl bg-surface-bg border border-surface-border text-[11px] text-ink-secondary leading-relaxed">
+              <div className="p-2.5 rounded-xl bg-surface-bg border border-surface-border text-[10.5px] text-ink-secondary leading-snug">
                 {listing.seller_type === 'business' ? (
                   lang === 'pl' ? (
                     <>
@@ -946,66 +1051,12 @@ export const ListingDetailPage: React.FC = () => {
                   </>
                 )}
               </div>
-
-              <div className="space-y-2.5">
-                {isOwner ? (
-                  <Link
-                    to="/dashboard"
-                    className="w-full py-3.5 rounded-2xl bg-surface-muted text-ink-primary font-bold text-sm flex items-center justify-center"
-                  >
-                    {lang === 'pl' ? 'To Twoje ogłoszenie · Zarządzaj w panelu' : 'Your Listing · Manage in Passport'}
-                  </Link>
-                ) : isUnavailable ? (
-                  <div className="w-full py-3.5 rounded-2xl bg-surface-muted text-ink-muted font-bold text-sm text-center">
-                    {lang === 'pl' ? 'Przedmiot niedostępny / Sprzedany' : 'Sold / Currently Unavailable'}
-                  </div>
-                ) : (
-                  <>
-                    {(invalidRentDates || rentConflict) && (
-                      <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700">
-                        {pastRentDate
-                          ? lang === 'pl' ? 'Data rozpoczęcia wynajmu nie może być z przeszłości.' : 'Rental start date cannot be in the past.'
-                          : invalidRentDates
-                            ? lang === 'pl' ? 'Data zwrotu musi być późniejsza niż odbioru.' : 'Return date must be after start date.'
-                            : lang === 'pl' ? 'Wybrane daty nakładają się z inną rezerwacją.' : 'Selected dates overlap an existing booking.'}
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      disabled={invalidRentDates || rentConflict}
-                      onClick={() => handleReserve(true)}
-                      className="w-full py-3.5 rounded-2xl bg-nomad-green hover:bg-nomad-greenDark text-white font-bold text-sm transition shadow-md flex items-center justify-center gap-2 disabled:opacity-45"
-                    >
-                      <ShoppingCart className="w-4 h-4" />
-                      {t.detail.reserveNow}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={invalidRentDates || rentConflict}
-                      onClick={() => handleReserve(false)}
-                      className="w-full py-2.5 rounded-2xl bg-surface-bg hover:bg-surface-muted border border-surface-border font-bold text-xs transition disabled:opacity-45"
-                    >
-                      {t.detail.addToCart}
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={handleMessageSeller}
-                  className="w-full py-3 rounded-2xl bg-white hover:bg-surface-muted border border-surface-border font-bold text-xs flex items-center justify-center gap-2 transition"
-                >
-                  <MessageSquare className="w-4 h-4" />
-                  {t.detail.messageSeller}
-                </button>
-              </div>
-
-              <p className="text-[11px] text-center text-ink-muted">{t.detail.noChargeYet}</p>
             </div>
 
             <button
               type="button"
               onClick={handleReport}
-              className="w-full flex items-center justify-center gap-1.5 text-xs font-semibold text-ink-muted hover:text-red-600 py-2"
+              className="w-full flex items-center justify-center gap-1.5 text-xs font-semibold text-ink-muted hover:text-red-600 py-1.5"
             >
               <Flag className="w-3.5 h-3.5" /> {t.detail.reportListing}
             </button>
@@ -1043,12 +1094,12 @@ export const ListingDetailPage: React.FC = () => {
           {isOwner ? (
             <Link
               to="/dashboard"
-              className="px-4 py-2.5 rounded-full bg-ink-primary text-white text-xs font-bold"
+              className="h-10 px-4 rounded-full bg-ink-primary text-white text-xs font-bold inline-flex items-center justify-center whitespace-nowrap"
             >
               {lang === 'pl' ? 'Zarządzaj' : 'Manage'}
             </Link>
           ) : isUnavailable ? (
-            <span className="px-4 py-2.5 rounded-full bg-surface-muted text-ink-muted text-xs font-bold">
+            <span className="h-10 px-4 rounded-full bg-surface-muted text-ink-muted text-xs font-bold inline-flex items-center justify-center whitespace-nowrap">
               {lang === 'pl' ? 'Niedostępne' : 'Unavailable'}
             </span>
           ) : (
@@ -1056,9 +1107,9 @@ export const ListingDetailPage: React.FC = () => {
               type="button"
               disabled={invalidRentDates || rentConflict}
               onClick={() => handleReserve(true)}
-              className="px-5 py-2.5 rounded-full bg-nomad-green hover:bg-nomad-greenDark text-white text-xs font-bold shadow-sm flex items-center gap-1.5 disabled:opacity-45"
+              className="h-10 px-5 rounded-full bg-nomad-green hover:bg-nomad-greenDark text-white text-xs font-bold shadow-sm inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-45"
             >
-              <ShoppingCart className="w-3.5 h-3.5" />
+              <ShoppingCart className="w-3.5 h-3.5 shrink-0" />
               {t.detail.reserveNow}
             </button>
           )}

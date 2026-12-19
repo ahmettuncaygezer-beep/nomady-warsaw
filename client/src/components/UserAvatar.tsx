@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 const MONOGRAM_SWATCHES = ['#26231F', '#4F3B31', '#2D4A3E', '#3E4656', '#6B4C3B'];
 
@@ -41,6 +41,11 @@ export function UserAvatar({
   className = '',
 }: UserAvatarProps) {
   const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [src]);
+
   const showPhoto = isRealPhotoAvatar(src) && !imgFailed;
 
   if (showPhoto && src) {
@@ -48,6 +53,7 @@ export function UserAvatar({
       <img
         src={src}
         alt={name || 'Member avatar'}
+        referrerPolicy="no-referrer"
         onError={() => setImgFailed(true)}
         className={`${sizeClass} rounded-full object-cover bg-surface-muted shrink-0 ${className}`.trim()}
       />

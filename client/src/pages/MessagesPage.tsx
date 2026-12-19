@@ -64,7 +64,11 @@ export const MessagesPage: React.FC = () => {
   const [inboxQuery, setInboxQuery] = useState('');
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [peers, setPeers] = useState<PeerCandidate[]>([]);
+  const [loadingPeers, setLoadingPeers] = useState(false);
   const messagesScrollRef = useRef<HTMLDivElement | null>(null);
+  const prevActiveIdRef = useRef<number | null>(null);
+  const activeIdRef = useRef<number | null>(activeId);
+  activeIdRef.current = activeId;
 
   const loadConversations = async () => {
     try {
@@ -73,7 +77,7 @@ export const MessagesPage: React.FC = () => {
       const paramId = Number(searchParams.get('c'));
       if (paramId && res.conversations?.some((c) => c.id === paramId)) {
         setActiveId(paramId);
-      } else if (!activeId && res.conversations?.length && window.innerWidth >= 768) {
+      } else if (!activeIdRef.current && res.conversations?.length && window.innerWidth >= 768) {
         setActiveId(res.conversations[0].id);
       }
     } catch {
@@ -81,15 +85,19 @@ export const MessagesPage: React.FC = () => {
     }
   };
 
-  const loadMessages = async (cid: number) => {
+  const loadMessages = async (cid: number, signal?: AbortSignal) => {
     try {
-      const res = await api<{ messages: MessageRow[]; peer_inactive?: boolean }>(`/api/messages/conversations/${cid}`);
+      const res = await api<{ messages: MessageRow[]; peer_inactive?: boolean }>(
+        `/api/messages/conversations/${cid}`,
+        signal ? { signal } : undefined
+      );
+      if (signal?.aborted || activeIdRef.current !== cid) return;
       setMessages(res.messages || []);
       setPeerInactive(Boolean(res.peer_inactive));
       setConversations((prev) => prev.map((c) => (c.id === cid ? { ...c, unread_count: 0 } : c)));
       refreshUnread();
     } catch {
-      // ignore
+      // ignore aborted or transient error
     }
   };
 
@@ -113,10 +121,11 @@ export const MessagesPage: React.FC = () => {
 
   useEffect(() => {
     if (!user || !activeId) return;
-    loadMessages(activeId);
+    const controller = new AbortController();
+    loadMessages(activeId, controller.signal);
     const poll = () => {
       if (document.visibilityState === 'visible') {
-        loadMessages(activeId);
+        loadMessages(activeId, controller.signal);
       }
     };
     const msgTimer = setInterval(poll, 4500);
@@ -125,11 +134,12 @@ export const MessagesPage: React.FC = () => {
     }, 12000);
     document.addEventListener('visibilitychange', poll);
     return () => {
+      controller.abort();
       clearInterval(msgTimer);
       clearInterval(convTimer);
       document.removeEventListener('visibilitychange', poll);
     };
-  }, [user, activeId]);
+  }, [user?.id, activeId]);
 
   useEffect(() => {
     if (!newChatOpen) return;
@@ -142,18 +152,25 @@ export const MessagesPage: React.FC = () => {
 
   useEffect(() => {
     const el = messagesScrollRef.current;
-    if (el) {
+    if (!el) return;
+    const switchedThread = prevActiveIdRef.current !== activeId;
+    prevActiveIdRef.current = activeId;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (switchedThread || distanceFromBottom < 160) {
       el.scrollTop = el.scrollHeight;
     }
   }, [messages.length, activeId]);
 
   const openNewChatModal = async () => {
     setNewChatOpen(true);
+    setLoadingPeers(true);
     try {
       const res = await api<{ peers: PeerCandidate[] }>('/api/messages/peers');
       setPeers(res.peers || []);
     } catch (err) {
       notify((err as Error).message, 'err');
+    } finally {
+      setLoadingPeers(false);
     }
   };
 
@@ -475,7 +492,7 @@ export const MessagesPage: React.FC = () => {
                         <button
                           type="submit"
                           disabled={!draft.trim() || sending}
-                          aria-label="Send message"
+                          aria-label={lang === 'pl' ? 'Wyślij wiadomość' : 'Send message'}
                           className="w-11 h-11 rounded-full bg-nomad-green hover:bg-nomad-greenDark text-white flex items-center justify-center shrink-0 transition disabled:opacity-40"
                         >
                           <Send className="w-4 h-4" />
@@ -527,7 +544,11 @@ export const MessagesPage: React.FC = () => {
                 </button>
               </div>
               <div className="overflow-y-auto space-y-2 flex-1">
-                {peers.map((p) => (
+                {loadingPeers ? (
+                  <p className="text-xs text-ink-muted py-6 text-center">{lang === 'pl' ? 'Ładowanie członków...' : 'Loading members...'}</p>
+                ) : peers.length === 0 ? (
+                  <p className="text-xs text-ink-muted py-6 text-center">{lang === 'pl' ? 'Brak dostępnych członków do rozmowy.' : 'No members available to message yet.'}</p>
+                ) : peers.map((p) => (
                   <button
                     key={p.id}
                     type="button"

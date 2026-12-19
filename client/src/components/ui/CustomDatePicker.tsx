@@ -445,6 +445,7 @@ export const RentalRangePicker: React.FC<RentalRangePickerProps> = ({
                   setDraftStart('');
                   setDraftEnd('');
                   setRangeError('');
+                  onChange('', '');
                 }}
                 className="font-bold text-ink-secondary hover:text-ink-primary underline underline-offset-2"
               >
@@ -452,7 +453,10 @@ export const RentalRangePicker: React.FC<RentalRangePickerProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setOpen(false)}
+                onClick={() => {
+                  if (!draftStart && !draftEnd) onChange('', '');
+                  setOpen(false);
+                }}
                 className="px-4 py-1.5 rounded-full bg-ink-primary text-white font-bold hover:bg-cinema-elevated transition"
               >
                 {lang === 'pl' ? 'Gotowe' : 'Done'}

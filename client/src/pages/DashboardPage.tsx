@@ -1,15 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  AlertCircle,
   Calendar,
   Camera,
   CheckCircle2,
   Compass,
+  CreditCard,
   Download,
+  ExternalLink,
   Globe,
   Heart,
+  History,
   KeyRound,
+  Lock,
   LogOut,
   MapPin,
   Package,
@@ -20,8 +25,16 @@ import {
   Store,
   Trash2,
   UserCheck,
+  Wallet,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import {
+  EscrowPaymentFields,
+  INITIAL_PAYMENT_FORM,
+  validatePaymentForm,
+  type EscrowPayMethod,
+  type PaymentFormState,
+} from '../components/EscrowPaymentFields';
 import { api } from '../lib/api';
 import { PHOTO_ACCEPT_ATTR, validatePhotoFiles } from '../lib/uploadValidation';
 import {
@@ -34,6 +47,7 @@ import {
 } from '../i18n/translations';
 import { ListingCard } from '../components/ListingCard';
 import { UserAvatar } from '../components/UserAvatar';
+import { GoogleLogoSvg } from '../components/AuthModal';
 import { CustomSelect } from '../components/ui/CustomSelect';
 import type { Listing, NomadyEvent, Review, User } from '../types';
 
@@ -52,8 +66,22 @@ interface OrderRow {
   order_type: string;
   rent_start: string | null;
   rent_end: string | null;
+  unit_price_pln: number;
+  delivery_fee_pln: number;
+  service_fee_pln: number;
+  deposit_pln: number;
   total_pln: number;
+  seller_payout_pln: number;
   handover_spot: string;
+  payment_method: string;
+  payment_status: string;
+  payout_status: string;
+  stripe_checkout_session_id?: string;
+  stripe_payment_intent_id?: string;
+  stripe_transfer_id?: string;
+  stripe_refund_id?: string;
+  refund_amount_pln?: number;
+  escrow_release_error?: string;
   status: string;
   listing_id: number;
   title_en: string;
@@ -62,6 +90,36 @@ interface OrderRow {
   district: string;
   seller_name: string;
   buyer_name: string;
+}
+
+interface EscrowLedgerEntry {
+  id: number;
+  order_id: number;
+  order_code: string;
+  event_type: string;
+  amount_pln: number;
+  currency: string;
+  provider: string;
+  provider_ref: string;
+  note: string;
+  created_at: string;
+}
+
+interface EscrowSummary {
+  mode: 'live' | 'test' | 'demo';
+  stripeConfigured: boolean;
+  demoEscrowEnabled: boolean;
+  has_stripe_account: boolean;
+  onboarding_complete: boolean;
+  charges_enabled: boolean;
+  payouts_enabled: boolean;
+  payout_iban_last4: string;
+  held_in_escrow_pln: number;
+  awaiting_onboarding_pln: number;
+  pending_claim_count: number;
+  released_total_pln: number;
+  disputed_count: number;
+  held_as_buyer_pln: number;
 }
 
 interface DashboardPayload {
@@ -74,6 +132,7 @@ interface DashboardPayload {
   wishlist: Listing[];
   reviewsReceived: Review[];
   reviewsGiven: Review[];
+  escrowSummary?: EscrowSummary;
   stats: {
     citiesCount: number;
     boughtCount: number;
@@ -92,8 +151,25 @@ const PRESET_STATUSES = [
 ];
 
 export const DashboardPage: React.FC = () => {
-  const { user, authLoading, setUser, lang, currency, siteSettings, districts, openAuthThen, setVerifyModalOpen, logout, notify, t } = useApp();
+  const {
+    user,
+    authLoading,
+    setUser,
+    refreshMe,
+    lang,
+    currency,
+    siteSettings,
+    paymentConfig,
+    clearCart,
+    districts,
+    openAuthThen,
+    setVerifyModalOpen,
+    logout,
+    notify,
+    t,
+  } = useApp();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [data, setData] = useState<DashboardPayload | null>(null);
   const [tab, setTab] = useState<'passport' | 'orders' | 'listings' | 'events' | 'saved' | 'account'>('passport');
 
@@ -128,20 +204,48 @@ export const DashboardPage: React.FC = () => {
   const [editingPriceId, setEditingPriceId] = useState<number | null>(null);
   const [editingPriceVal, setEditingPriceVal] = useState('');
 
-  // Order 48h handover claim & action confirmations
+  // Order 48h handover claim, escrow payouts & action confirmations
   const [claimOrderId, setClaimOrderId] = useState<number | null>(null);
   const [claimReason, setClaimReason] = useState('');
   const [confirmAction, setConfirmAction] = useState<{
     title: string;
     body: string;
+    confirmLabel?: string;
+    confirmTone?: 'danger' | 'green';
     onConfirm: () => Promise<void>;
   } | null>(null);
+  const [payingOrderId, setPayingOrderId] = useState<number | null>(null);
+  const [pendingDemoPay, setPendingDemoPay] = useState<{
+    orderId: number;
+    orderCode: string;
+    sessionId: string;
+    totalPln: number;
+  } | null>(null);
+  const [demoPayBusy, setDemoPayBusy] = useState(false);
+  const [demoPayMethod, setDemoPayMethod] = useState<EscrowPayMethod>('card_escrow');
+  const [demoPayForm, setDemoPayForm] = useState<PaymentFormState>(INITIAL_PAYMENT_FORM);
+  const [demoPayError, setDemoPayError] = useState<string | null>(null);
+  const [connectBusy, setConnectBusy] = useState(false);
+  const [expandedLedger, setExpandedLedger] = useState<Record<number, { open: boolean; loading: boolean; entries: EscrowLedgerEntry[] }>>({});
 
   // RODO Data Export & Deletion
   const [exportingData, setExportingData] = useState(false);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [deletePassword, setDeletePassword] = useState('');
+  const [confirmDeleteChecked, setConfirmDeleteChecked] = useState(false);
   const [deletingAccount, setDeletingAccount] = useState(false);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+
+  // Google Account Link / Unlink state
+  const [googleAuthCfg, setGoogleAuthCfg] = useState<{
+    googleClientId: string | null;
+    googleOAuthEnabled: boolean;
+    googleDemoMode: boolean;
+  }>({ googleClientId: null, googleOAuthEnabled: false, googleDemoMode: false });
+  const [googleLinkBusy, setGoogleLinkBusy] = useState(false);
+  const [googleLinkDemoOpen, setGoogleLinkDemoOpen] = useState(false);
+  const [googleLinkDemoEmail, setGoogleLinkDemoEmail] = useState('');
+  const googleLinkBtnRef = React.useRef<HTMLDivElement | null>(null);
 
   const eurRate = siteSettings?.eur_rate || 4.3;
 
@@ -166,13 +270,178 @@ export const DashboardPage: React.FC = () => {
   }, [user?.id]);
 
   useEffect(() => {
-    if (!deleteModalOpen) return;
+    api<{ googleClientId: string | null; googleOAuthEnabled?: boolean; googleDemoMode: boolean }>('/api/auth/config')
+      .then((res) =>
+        setGoogleAuthCfg({
+          googleClientId: res.googleClientId || null,
+          googleOAuthEnabled: Boolean(res.googleOAuthEnabled),
+          googleDemoMode: Boolean(res.googleDemoMode),
+        })
+      )
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (
+      tab !== 'account' ||
+      !user?.id ||
+      user.has_google ||
+      !googleAuthCfg.googleClientId ||
+      googleAuthCfg.googleOAuthEnabled
+    ) {
+      return;
+    }
+    const renderBtn = () => {
+      if (!googleLinkBtnRef.current || !window.google?.accounts?.id) return;
+      googleLinkBtnRef.current.innerHTML = '';
+      window.google.accounts.id.initialize({
+        client_id: googleAuthCfg.googleClientId!,
+        callback: async (resp) => {
+          if (!resp?.credential) return;
+          setGoogleLinkBusy(true);
+          try {
+            const res = await api<{ user: User }>('/api/auth/google/link', {
+              method: 'POST',
+              body: JSON.stringify({ credential: resp.credential }),
+            });
+            setUser(res.user);
+            notify(lang === 'pl' ? 'Konto Google zostało połączone.' : 'Google account connected.');
+          } catch (err) {
+            notify((err as Error).message, 'err');
+          } finally {
+            setGoogleLinkBusy(false);
+          }
+        },
+      });
+      window.google.accounts.id.renderButton(googleLinkBtnRef.current, {
+        theme: 'outline',
+        size: 'medium',
+        shape: 'pill',
+        text: 'continue_with',
+        locale: lang,
+        width: 240,
+      });
+    };
+
+    if (window.google?.accounts?.id) {
+      renderBtn();
+      return;
+    }
+    const existing = document.querySelector<HTMLScriptElement>('script[data-nomady-gsi="1"]');
+    if (existing) {
+      existing.addEventListener('load', renderBtn);
+      return () => existing.removeEventListener('load', renderBtn);
+    }
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.defer = true;
+    script.dataset.nomadyGsi = '1';
+    script.addEventListener('load', renderBtn);
+    document.head.appendChild(script);
+    return () => script.removeEventListener('load', renderBtn);
+  }, [tab, user?.id, user?.has_google, googleAuthCfg, lang, notify, setUser]);
+
+  useEffect(() => {
+    const requestedTab = searchParams.get('tab');
+    if (requestedTab && ['passport', 'orders', 'listings', 'events', 'saved', 'account'].includes(requestedTab)) {
+      setTab(requestedTab as typeof tab);
+    }
+
+    if (!user?.id) return;
+
+    const checkoutState = searchParams.get('checkout');
+    const sessionId = searchParams.get('session_id');
+    const stripeReturn = searchParams.get('stripe');
+
+    if (checkoutState === 'success' && sessionId) {
+      (async () => {
+        try {
+          const res = await api<{ paid: boolean }>('/api/payments/checkout/verify', {
+            method: 'POST',
+            body: JSON.stringify({ session_id: sessionId }),
+          });
+          if (res.paid) {
+            clearCart();
+            notify(
+              lang === 'pl'
+                ? 'Płatność zaksięgowana w bezpiecznym depozycie Escrow!'
+                : 'Payment secured in Nomady Escrow! Funds release only after you confirm receipt.'
+            );
+          } else {
+            notify(
+              lang === 'pl'
+                ? 'Płatność jest jeszcze weryfikowana — odśwież za chwilę.'
+                : 'Payment verification is pending — please check back shortly.',
+              'info'
+            );
+          }
+          await loadDashboard();
+        } catch (err) {
+          notify((err as Error).message, 'err');
+        } finally {
+          setTab('orders');
+          setSearchParams({ tab: 'orders' }, { replace: true });
+        }
+      })();
+    } else if (checkoutState === 'cancelled') {
+      notify(
+        lang === 'pl'
+          ? 'Płatność anulowana — zamówienie oczekuje w zakładce Zamówienia.'
+          : 'Checkout cancelled — your order stays saved as awaiting payment.',
+        'info'
+      );
+      setTab('orders');
+      setSearchParams({ tab: 'orders' }, { replace: true });
+    } else if (stripeReturn === 'return' || stripeReturn === 'refresh') {
+      (async () => {
+        try {
+          const res = await api<{ releasedPendingCount: number; summary: EscrowSummary }>('/api/payments/connect/claim-pending', {
+            method: 'POST',
+            body: JSON.stringify({}),
+          });
+          await refreshMe();
+          await loadDashboard();
+          if (res.releasedPendingCount > 0) {
+            notify(
+              lang === 'pl'
+                ? `Konto wypłat gotowe! Przelano zaległe środki (${res.releasedPendingCount} zamówień).`
+                : `Payout account connected! ${res.releasedPendingCount} pending escrow payout(s) released.`
+            );
+          } else if (res.summary?.payouts_enabled) {
+            notify(lang === 'pl' ? 'Konto wypłat Stripe jest aktywne!' : 'Stripe payout account is active!');
+          } else {
+            notify(
+              lang === 'pl'
+                ? 'Dokończ weryfikację konta wypłat w Stripe, aby odblokować przelewy.'
+                : 'Finish Stripe payout onboarding to enable automatic transfers.',
+              'info'
+            );
+          }
+        } catch (err) {
+          notify((err as Error).message, 'err');
+        } finally {
+          setSearchParams({ tab: requestedTab || 'account' }, { replace: true });
+        }
+      })();
+    }
+  }, [user?.id, searchParams]);
+
+  useEffect(() => {
+    if (!deleteModalOpen && claimOrderId === null && !confirmAction && !pendingDemoPay) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setDeleteModalOpen(false);
+      if (e.key !== 'Escape') return;
+      if (deleteModalOpen) setDeleteModalOpen(false);
+      else if (claimOrderId !== null) setClaimOrderId(null);
+      else if (confirmAction && !confirmBusy) setConfirmAction(null);
+      else if (pendingDemoPay && !demoPayBusy) {
+        setPendingDemoPay(null);
+        setDemoPayError(null);
+      }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [deleteModalOpen]);
+  }, [deleteModalOpen, claimOrderId, confirmAction, confirmBusy, pendingDemoPay, demoPayBusy]);
 
   if (authLoading) {
     return (
@@ -246,7 +515,7 @@ export const DashboardPage: React.FC = () => {
         setProfAvatar(up.urls[0]);
         const res = await api<{ user: User }>('/api/dashboard/profile', {
           method: 'PATCH',
-          body: JSON.stringify({ name: profName, bio: profBio, home_city: profHome, avatar_url: up.urls[0] }),
+          body: JSON.stringify({ avatar_url: up.urls[0] }),
         });
         setUser(res.user);
         notify(lang === 'pl' ? 'Zdjęcie profilowe zaktualizowane!' : 'Avatar updated!');
@@ -367,43 +636,284 @@ export const DashboardPage: React.FC = () => {
 
   const handleOrderStatus = async (orderId: number, nextStatus: string, reasonText?: string) => {
     try {
-      await api(`/api/orders/${orderId}/status`, {
+      const res = await api<{
+        order: OrderRow;
+        payout?: { status?: string; transferId?: string };
+        refundAmountPln?: number;
+      }>(`/api/orders/${orderId}/status`, {
         method: 'PATCH',
         body: JSON.stringify(reasonText ? { status: nextStatus, reason: reasonText } : { status: nextStatus }),
       });
-      notify(
-        nextStatus === 'completed'
-          ? lang === 'pl'
-            ? 'Odbiór potwierdzony — zamówienie zakończone!'
-            : 'Handover confirmed — order completed!'
-          : nextStatus === 'confirmed'
-            ? lang === 'pl'
-              ? 'Zamówienie zaakceptowane!'
-              : 'Order accepted & confirmed!'
-            : nextStatus === 'disputed'
-              ? lang === 'pl'
-                ? 'Zgłoszenie 48h zostało zarejestrowane dla zespołu zaufania.'
-                : '48h handover claim submitted to Trust & Safety.'
-              : lang === 'pl'
-                ? `Status zamówienia: ${translateOrderOrListingStatus(nextStatus, lang)}`
-                : `Order ${nextStatus}`,
-        'info'
-      );
-      loadDashboard();
+      if (nextStatus === 'completed') {
+        const payoutStatus = res.payout?.status;
+        const paidOut = Number(res.order?.seller_payout_pln || (res.order?.unit_price_pln + (res.order?.delivery_fee_pln || 0)) || 0);
+        if (payoutStatus === 'released') {
+          notify(
+            lang === 'pl'
+              ? `Odbiór potwierdzony — ${formatMoney(paidOut, currency, eurRate)} przekazano sprzedawcy!`
+              : `Receipt confirmed — ${formatMoney(paidOut, currency, eurRate)} released to seller!`
+          );
+        } else if (payoutStatus === 'awaiting_seller_onboarding') {
+          notify(
+            lang === 'pl'
+              ? 'Odbiór potwierdzony! Środki czekają bezpiecznie w Escrow na podłączenie konta wypłat przez sprzedawcę.'
+              : 'Receipt confirmed! Funds stay held safely until the seller connects their payout account.',
+            'info'
+          );
+        } else {
+          notify(
+            lang === 'pl'
+              ? 'Odbiór potwierdzony — zamówienie zakończone!'
+              : 'Handover confirmed — order completed!',
+            'info'
+          );
+        }
+      } else if (nextStatus === 'confirmed') {
+        notify(lang === 'pl' ? 'Zamówienie zaakceptowane!' : 'Order accepted & confirmed!', 'info');
+      } else if (nextStatus === 'disputed') {
+        notify(
+          lang === 'pl'
+            ? 'Zgłoszenie 48h zapisane — wypłata środków w Escrow zamrożona do decyzji.'
+            : '48h dispute submitted — escrow payout frozen pending review.',
+          'info'
+        );
+      } else if (nextStatus === 'cancelled' && (res.refundAmountPln || res.order?.refund_amount_pln || 0) > 0) {
+        const rfAmt = res.refundAmountPln || res.order?.refund_amount_pln || 0;
+        notify(
+          lang === 'pl'
+            ? `Zamówienie anulowane — pełny zwrot ${formatMoney(rfAmt, currency, eurRate)} został zlecony.`
+            : `Order cancelled — ${formatMoney(rfAmt, currency, eurRate)} refund initiated.`,
+          'info'
+        );
+      } else {
+        notify(
+          lang === 'pl'
+            ? `Status zamówienia: ${translateOrderOrListingStatus(nextStatus, lang)}`
+            : `Order ${nextStatus}`,
+          'info'
+        );
+      }
+      await loadDashboard();
+      if (expandedLedger[orderId]?.open) {
+        api<{ entries: EscrowLedgerEntry[] }>(`/api/payments/orders/${orderId}/ledger`)
+          .then((lRes) => {
+            setExpandedLedger((s) => ({ ...s, [orderId]: { open: true, loading: false, entries: lRes.entries || [] } }));
+          })
+          .catch(() => {});
+      }
     } catch (err) {
       notify((err as Error).message, 'err');
     }
   };
 
-  const requestCancelOrder = (orderId: number) => {
+  const requestConfirmHandover = (o: OrderRow) => {
+    const sellerGets = Number(o.seller_payout_pln || (o.unit_price_pln + (o.delivery_fee_pln || 0)));
+    const depositNote =
+      Number(o.deposit_pln || 0) > 0
+        ? lang === 'pl'
+          ? ` Kaucja (${formatMoney(o.deposit_pln, currency, eurRate)}) zostanie automatycznie zwrócona na Twoją kartę/konto.`
+          : ` Your security deposit (${formatMoney(o.deposit_pln, currency, eurRate)}) will also be refunded automatically.`
+        : '';
+    const isCashOrder = o.payment_method === 'cash_escrow';
+    setConfirmAction({
+      title: isCashOrder
+        ? lang === 'pl' ? 'Potwierdzić odbiór zamówienia?' : 'Confirm handover completion?'
+        : lang === 'pl' ? 'Potwierdzić odbiór i zwolnić środki?' : 'Confirm receipt & release payout?',
+      body: isCashOrder
+        ? lang === 'pl'
+          ? `Potwierdzasz odbiór przedmiotu (${pickLang(o.title_en, o.title_pl, lang)}) i rozliczenie gotówkowe ze sprzedawcą.`
+          : `Confirm that you received "${pickLang(o.title_en, o.title_pl, lang)}" and completed cash settlement with ${o.seller_name}.`
+        : lang === 'pl'
+          ? `Potwierdzasz, że przedmiot (${pickLang(o.title_en, o.title_pl, lang)}) jest zgodny z opisem. Platforma Nomady przekaże ${formatMoney(sellerGets, currency, eurRate)} sprzedawcy.${depositNote}`
+          : `Confirm that "${pickLang(o.title_en, o.title_pl, lang)}" matches the listing. Nomady will release ${formatMoney(sellerGets, currency, eurRate)} to ${o.seller_name}.${depositNote}`,
+      confirmLabel: isCashOrder
+        ? lang === 'pl' ? 'Tak, potwierdzam odbiór' : 'Confirm Handover'
+        : lang === 'pl' ? 'Tak, potwierdzam odbiór' : 'Confirm Receipt & Release',
+      confirmTone: 'green',
+      onConfirm: async () => {
+        await handleOrderStatus(o.id, 'completed');
+      },
+    });
+  };
+
+  const handlePayOrder = async (o: OrderRow) => {
+    setPayingOrderId(o.id);
+    try {
+      const res = await api<{
+        checkout: {
+          mode: 'stripe' | 'demo_escrow';
+          url?: string;
+          sessionId: string;
+          totalPln: number;
+        };
+      }>('/api/payments/checkout', {
+        method: 'POST',
+        body: JSON.stringify({ order_ids: [o.id], payment_method: o.payment_method || 'card_escrow' }),
+      });
+      if (res.checkout.mode === 'stripe' && res.checkout.url) {
+        window.location.href = res.checkout.url;
+        return;
+      }
+      setDemoPayMethod(o.payment_method === 'blik_escrow' ? 'blik_escrow' : 'card_escrow');
+      setDemoPayForm(INITIAL_PAYMENT_FORM);
+      setDemoPayError(null);
+      setPendingDemoPay({
+        orderId: o.id,
+        orderCode: o.order_code,
+        sessionId: res.checkout.sessionId,
+        totalPln: res.checkout.totalPln || o.total_pln,
+      });
+    } catch (err) {
+      notify((err as Error).message, 'err');
+    } finally {
+      setPayingOrderId(null);
+    }
+  };
+
+  const handleConfirmDemoOrderPay = async () => {
+    if (!pendingDemoPay) return;
+    const validation = validatePaymentForm(demoPayMethod, demoPayForm, lang);
+    if (!validation.ok) {
+      setDemoPayError(validation.error);
+      return;
+    }
+    setDemoPayError(null);
+    setDemoPayBusy(true);
+    try {
+      await api('/api/payments/demo-pay', {
+        method: 'POST',
+        body: JSON.stringify({
+          order_ids: [pendingDemoPay.orderId],
+          session_id: pendingDemoPay.sessionId,
+          payment_method: demoPayMethod,
+          card_brand: validation.cardBrand,
+          card_last4: validation.cardLast4,
+        }),
+      });
+      setPendingDemoPay(null);
+      setDemoPayForm(INITIAL_PAYMENT_FORM);
+      setDemoPayError(null);
+      notify(
+        lang === 'pl'
+          ? `Płatność (${validation.summary}) przyjęta — środki chronione w Escrow Nomady!`
+          : `Paid via ${validation.summary} — funds held safely in Nomady Escrow!`
+      );
+      await loadDashboard();
+    } catch (err) {
+      notify((err as Error).message, 'err');
+    } finally {
+      setDemoPayBusy(false);
+    }
+  };
+
+  const handleConnectPayout = async () => {
+    setConnectBusy(true);
+    try {
+      const res = await api<{
+        mode: 'stripe' | 'demo';
+        url?: string;
+        releasedPendingCount?: number;
+      }>('/api/payments/connect/onboard', {
+        method: 'POST',
+        body: JSON.stringify({ origin: typeof window !== 'undefined' ? window.location.origin : undefined }),
+      });
+      if (res.mode === 'stripe' && res.url) {
+        window.location.href = res.url;
+        return;
+      }
+      await refreshMe();
+      await loadDashboard();
+      notify(
+        res.releasedPendingCount && res.releasedPendingCount > 0
+          ? lang === 'pl'
+            ? `Konto wypłat aktywne! Przelano oczekujące wypłaty (${res.releasedPendingCount}).`
+            : `Payout account active! Released ${res.releasedPendingCount} pending payout(s).`
+          : lang === 'pl'
+            ? 'Konto wypłat (Demo Escrow) zostało połączone!'
+            : 'Payout account connected (Demo Escrow)!'
+      );
+    } catch (err) {
+      notify((err as Error).message, 'err');
+    } finally {
+      setConnectBusy(false);
+    }
+  };
+
+  const handleOpenStripeDashboard = async () => {
+    setConnectBusy(true);
+    try {
+      const res = await api<{ mode: 'stripe' | 'demo'; url?: string }>('/api/payments/connect/dashboard', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      if (res.mode === 'stripe' && res.url) {
+        window.open(res.url, '_blank', 'noopener,noreferrer');
+      } else {
+        notify(lang === 'pl' ? 'Konto wypłat działa w trybie Demo Escrow.' : 'Payout account is active in Demo Escrow mode.', 'info');
+      }
+    } catch (err) {
+      notify((err as Error).message, 'err');
+    } finally {
+      setConnectBusy(false);
+    }
+  };
+
+  const handleClaimPendingPayouts = async () => {
+    setConnectBusy(true);
+    try {
+      const res = await api<{ releasedPendingCount: number }>('/api/payments/connect/claim-pending', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      await loadDashboard();
+      notify(
+        res.releasedPendingCount > 0
+          ? lang === 'pl'
+            ? `Wypłacono ${res.releasedPendingCount} oczekujących transakcji!`
+            : `Released ${res.releasedPendingCount} pending payout(s) to your account!`
+          : lang === 'pl'
+            ? 'Brak oczekujących wypłat do odbioru.'
+            : 'No pending payouts ready to claim.',
+        'info'
+      );
+    } catch (err) {
+      notify((err as Error).message, 'err');
+    } finally {
+      setConnectBusy(false);
+    }
+  };
+
+  const toggleOrderLedger = async (orderId: number) => {
+    const prev = expandedLedger[orderId];
+    if (prev?.open) {
+      setExpandedLedger((s) => ({ ...s, [orderId]: { ...s[orderId], open: false } }));
+      return;
+    }
+    setExpandedLedger((s) => ({ ...s, [orderId]: { open: true, loading: true, entries: prev?.entries || [] } }));
+    try {
+      const res = await api<{ entries: EscrowLedgerEntry[] }>(`/api/payments/orders/${orderId}/ledger`);
+      setExpandedLedger((s) => ({ ...s, [orderId]: { open: true, loading: false, entries: res.entries || [] } }));
+    } catch (err) {
+      setExpandedLedger((s) => ({ ...s, [orderId]: { open: false, loading: false, entries: [] } }));
+      notify((err as Error).message, 'err');
+    }
+  };
+
+  const requestCancelOrder = (o: OrderRow) => {
+    const willRefund = o.payment_status === 'held_in_escrow';
     setConfirmAction({
       title: lang === 'pl' ? 'Anulować zamówienie?' : 'Cancel this order?',
-      body:
-        lang === 'pl'
+      body: willRefund
+        ? lang === 'pl'
+          ? `Anulowanie zleci pełny zwrot ${formatMoney(o.total_pln, currency, eurRate)} ze środków Escrow na rzecz kupującego i przywróci ofertę.`
+          : `Cancelling will refund ${formatMoney(o.total_pln, currency, eurRate)} from Escrow back to the buyer and reactivate the listing.`
+        : lang === 'pl'
           ? 'Anulowanie zwolni rezerwację i przywróci ogłoszenie (jeśli było zarezerwowane).'
           : 'Cancelling releases the reservation and makes any exclusive item active again.',
+      confirmLabel: lang === 'pl' ? 'Tak, anuluj' : 'Yes, Cancel',
+      confirmTone: 'danger',
       onConfirm: async () => {
-        await handleOrderStatus(orderId, 'cancelled');
+        await handleOrderStatus(o.id, 'cancelled');
       },
     });
   };
@@ -428,11 +938,16 @@ export const DashboardPage: React.FC = () => {
   };
 
   const handleSaveListingPrice = async (lid: number, isRentOnly: boolean) => {
+    const numVal = Number(editingPriceVal);
+    if (!Number.isFinite(numVal) || numVal < 1) {
+      notify(lang === 'pl' ? 'Cena musi wynosić co najmniej 1 PLN.' : 'Price must be at least 1 PLN.', 'err');
+      return;
+    }
     try {
       await api(`/api/listings/${lid}`, {
         method: 'PATCH',
         body: JSON.stringify(
-          isRentOnly ? { rent_daily_pln: Number(editingPriceVal) } : { price_pln: Number(editingPriceVal) }
+          isRentOnly ? { rent_daily_pln: numVal } : { price_pln: numVal }
         ),
       });
       setEditingPriceId(null);
@@ -485,16 +1000,27 @@ export const DashboardPage: React.FC = () => {
 
   const handleDeleteAccount = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (user?.has_password === false && !confirmDeleteChecked) {
+      notify(lang === 'pl' ? 'Potwierdź trwałe usunięcie konta.' : 'Please tick the confirmation checkbox.', 'err');
+      return;
+    }
     setDeletingAccount(true);
     try {
       await api('/api/dashboard/account', {
         method: 'DELETE',
-        body: JSON.stringify({ password: deletePassword }),
+        body: JSON.stringify(
+          user?.has_password === false
+            ? { confirm_delete: true }
+            : { password: deletePassword }
+        ),
       });
       setDeleteModalOpen(false);
       setDeletePassword('');
+      setConfirmDeleteChecked(false);
+      clearCart();
+      await refreshMe();
       setUser(null);
-      notify(lang === 'pl' ? 'Konto zostało trwale usunięte zgodnie z RODO.' : 'Account permanently deleted under GDPR/RODO.', 'info');
+      notify(lang === 'pl' ? 'Konto zostało trwale usunięte zgodnie z RODO.' : 'Account permanently deleted under GDPR.', 'info');
       navigate('/');
     } catch (err) {
       notify((err as Error).message, 'err');
@@ -527,10 +1053,12 @@ export const DashboardPage: React.FC = () => {
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setVerifyModalOpen(true)}
+                      onClick={() => setVerifyModalOpen(true, undefined, user.email_verified && !user.phone_verified ? 'sms' : 'email')}
                       className="px-2.5 py-0.5 rounded-full bg-amber-100 hover:bg-amber-200 text-amber-900 text-[11px] font-bold transition"
                     >
-                      {lang === 'pl' ? 'Zweryfikuj e-mail / SMS →' : 'Verify Email / SMS →'}
+                      {lang === 'pl'
+                        ? `Zweryfikuj (${(user.email_verified ? 1 : 0) + (user.phone_verified ? 1 : 0)}/2) →`
+                        : `Verify (${(user.email_verified ? 1 : 0) + (user.phone_verified ? 1 : 0)}/2) →`}
                     </button>
                   )}
                 </div>
@@ -562,8 +1090,8 @@ export const DashboardPage: React.FC = () => {
                 key={s.label}
                 className={`p-3 sm:p-3.5 rounded-2xl border ${
                   s.accent
-                    ? 'col-span-2 sm:col-span-1 bg-nomad-emerald/[0.08] border-nomad-emerald/25 flex items-center justify-between sm:block'
-                    : 'bg-surface-bg border-surface-border'
+                    ? 'col-span-2 sm:col-span-1 bg-nomad-emerald/[0.08] border-nomad-emerald/25 flex items-center justify-between sm:flex-col sm:items-stretch'
+                    : 'bg-surface-bg border-surface-border sm:flex sm:flex-col sm:justify-between'
                 }`}
               >
                 <div className={`font-display text-lg sm:text-xl font-extrabold ${s.accent ? 'text-nomad-emerald order-2' : 'text-ink-primary'}`}>
@@ -672,7 +1200,7 @@ export const DashboardPage: React.FC = () => {
                 <Link
                   to="/map"
                   className={`px-4 py-2.5 rounded-full text-xs font-bold text-center border whitespace-nowrap transition ${
-                    locShared ? 'border-white/25 text-white hover:bg-white/10' : 'border-surface-border text-ink-primary hover:bg-surface-muted'
+                    locShared ? 'bg-white/10 border-white/40 text-white hover:bg-white/20' : 'border-surface-border text-ink-primary hover:bg-surface-muted'
                   }`}
                 >
                   {t.nav.map} →
@@ -684,7 +1212,7 @@ export const DashboardPage: React.FC = () => {
 
         {/* Sticky Navigation Tabs */}
         <div className="sticky top-14 sm:static z-20 -mx-3.5 px-3.5 py-2 bg-surface-bg/95 backdrop-blur-md border-b border-surface-border/70 sm:border-0 sm:bg-transparent sm:mx-0 sm:px-0 sm:py-0">
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar mobile-scroll-fade snap-x pr-6 pb-0.5">
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar mobile-scroll-fade snap-x pr-6 pb-0.5 sm:flex-wrap sm:overflow-visible sm:pr-0">
             {[
               { id: 'passport', label: t.dash.tabPassport, shortLabel: lang === 'pl' ? 'Paszport' : 'Passport', icon: Globe },
               {
@@ -730,9 +1258,9 @@ export const DashboardPage: React.FC = () => {
                       : 'bg-white text-ink-secondary border-surface-border hover:text-ink-primary'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span className="sm:hidden">{tb.shortLabel}</span>
-                  <span className="hidden sm:inline">{tb.label}</span>
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="xl:hidden">{tb.shortLabel}</span>
+                  <span className="hidden xl:inline">{tb.label}</span>
                 </button>
               );
             })}
@@ -793,9 +1321,112 @@ export const DashboardPage: React.FC = () => {
           </div>
         )}
 
-        {/* Tab 2: Buyer & Seller Orders */}
+        {/* Tab 2: Buyer & Seller Orders + Escrow Ledger */}
         {tab === 'orders' && (
           <div className="space-y-8">
+            {/* Escrow & Payout Summary Bar */}
+            {data?.escrowSummary && (
+              <div className="p-4 sm:p-5 rounded-3xl bg-white border border-surface-border space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-2xl bg-nomad-greenSoft text-nomad-green flex items-center justify-center shrink-0">
+                      <Lock className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-extrabold uppercase tracking-wider text-nomad-green flex items-center gap-2">
+                        {lang === 'pl' ? 'Bezpieczny Depozyt Escrow' : 'Nomady Escrow & Seller Payouts'}
+                        <span className="px-2 py-0.5 rounded-full text-[10px] bg-surface-bg border border-surface-border text-ink-secondary">
+                          {data.escrowSummary.mode === 'live'
+                            ? 'Stripe Live'
+                            : data.escrowSummary.mode === 'test'
+                              ? 'Stripe Test'
+                              : 'Demo Escrow'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-ink-muted">
+                        {lang === 'pl'
+                          ? 'Środki pozostają na koncie platformy aż kupujący potwierdzi odbiór.'
+                          : 'Buyer funds stay securely in Nomady platform escrow until receipt is confirmed.'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {data.escrowSummary.pending_claim_count > 0 && data.escrowSummary.payouts_enabled && (
+                      <button
+                        type="button"
+                        disabled={connectBusy}
+                        onClick={handleClaimPendingPayouts}
+                        className="px-3.5 py-2 rounded-full bg-nomad-green text-white text-xs font-bold hover:opacity-90"
+                      >
+                        {lang === 'pl'
+                          ? `Odbierz ${formatMoney(data.escrowSummary.awaiting_onboarding_pln, currency, eurRate)}`
+                          : `Claim ${formatMoney(data.escrowSummary.awaiting_onboarding_pln, currency, eurRate)}`}
+                      </button>
+                    )}
+                    {!data.escrowSummary.payouts_enabled ? (
+                      <button
+                        type="button"
+                        disabled={connectBusy}
+                        onClick={handleConnectPayout}
+                        className="px-4 py-2 rounded-full bg-ink-primary hover:bg-nomad-green text-white text-xs font-bold inline-flex items-center gap-1.5"
+                      >
+                        <Wallet className="w-3.5 h-3.5" />
+                        {connectBusy
+                          ? '...'
+                          : lang === 'pl' ? 'Podłącz konto wypłat' : 'Connect Payout Account'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={connectBusy}
+                        onClick={handleOpenStripeDashboard}
+                        className="px-3.5 py-2 rounded-full border border-nomad-green/30 bg-nomad-greenSoft text-nomad-green text-xs font-bold inline-flex items-center gap-1.5"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        {lang === 'pl' ? 'Konto wypłat aktywne' : 'Payouts Active'}
+                        {data.escrowSummary.payout_iban_last4 && ` · ••${data.escrowSummary.payout_iban_last4}`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+                  <div className="p-3 rounded-2xl bg-surface-bg border border-surface-border">
+                    <div className="text-[11px] text-ink-muted font-semibold">
+                      {lang === 'pl' ? 'Twoje środki w Escrow' : 'Held (Your Purchases)'}
+                    </div>
+                    <div className="font-display font-extrabold text-base mt-0.5">
+                      {formatMoney(data.escrowSummary.held_as_buyer_pln || 0, currency, eurRate)}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-surface-bg border border-surface-border">
+                    <div className="text-[11px] text-ink-muted font-semibold">
+                      {lang === 'pl' ? 'W drodze (Sprzedawca)' : 'Pending Release (Seller)'}
+                    </div>
+                    <div className="font-display font-extrabold text-base mt-0.5 text-amber-700">
+                      {formatMoney(data.escrowSummary.held_in_escrow_pln || 0, currency, eurRate)}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-surface-bg border border-surface-border">
+                    <div className="text-[11px] text-ink-muted font-semibold">
+                      {lang === 'pl' ? 'Czeka na Twoje konto' : 'Awaiting Onboarding'}
+                    </div>
+                    <div className="font-display font-extrabold text-base mt-0.5 text-nomad-green">
+                      {formatMoney(data.escrowSummary.awaiting_onboarding_pln || 0, currency, eurRate)}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-nomad-emerald/[0.08] border border-nomad-emerald/25">
+                    <div className="text-[11px] text-nomad-emerald font-semibold">
+                      {lang === 'pl' ? 'Wypłacono łącznie' : 'Total Paid Out'}
+                    </div>
+                    <div className="font-display font-extrabold text-base mt-0.5 text-nomad-emerald">
+                      {formatMoney(data.escrowSummary.released_total_pln || 0, currency, eurRate)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div className="space-y-3">
               <h3 className="font-display font-bold text-lg">
                 {lang === 'pl' ? 'Kupione i wynajęte (Kupujący)' : 'Bought & Rented (As Buyer)'}
@@ -806,82 +1437,174 @@ export const DashboardPage: React.FC = () => {
                   <Link to="/marketplace" className="px-4 py-2 rounded-full bg-ink-primary text-white text-xs font-bold">{t.nav.marketplace}</Link>
                 </div>
               ) : (
-                data?.boughtOrRented.map((o) => (
-                  <div key={o.id} className="p-4 sm:p-5 rounded-2xl bg-white border border-surface-border flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div className="flex items-center gap-4">
-                      <img src={o.images?.[0] || '/media/products/prod_01.jpg'} alt={o.title_en} className="w-20 h-16 rounded-xl object-cover shrink-0" />
-                      <div>
-                        <div className="flex items-center gap-2 text-[11px] font-bold">
-                          <span className="uppercase text-nomad-green">{translateOrderOrListingStatus(o.order_type, lang)}</span>
-                          <span>·</span>
-                          <span className="font-mono text-ink-muted">{o.order_code}</span>
-                          <span className={`px-2 py-0.5 rounded-full ${o.status === 'completed' ? 'bg-nomad-emerald/15 text-nomad-emerald' : 'bg-amber-100 text-amber-800'}`}>
-                            {translateOrderOrListingStatus(o.status, lang)}
-                          </span>
-                        </div>
-                        <Link to={`/listing/${o.listing_id}`} className="font-bold text-sm hover:underline">
-                          {pickLang(o.title_en, o.title_pl, lang)}
-                        </Link>
-                        <div className="text-xs text-ink-muted">
-                          {lang === 'pl' ? 'Sprzedawca' : 'Seller'}: {o.seller_name} · {lang === 'pl' ? 'Punkt' : 'Hub'}: {o.handover_spot}
-                          {o.rent_start && ` · ${o.rent_start} → ${o.rent_end}`}
+                data?.boughtOrRented.map((o) => {
+                  const ledgerState = expandedLedger[o.id];
+                  const isPaidOnline = ['held_in_escrow', 'held_awaiting_seller_payout', 'released_to_seller'].includes(o.payment_status);
+                  const canConfirmHandover =
+                    (o.status === 'confirmed' || o.status === 'active') &&
+                    (o.payment_status === 'held_in_escrow' || o.payment_status === 'pay_on_handover');
+                  const payTone =
+                    o.payment_status === 'released_to_seller'
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : o.payment_status === 'held_in_escrow' || o.payment_status === 'held_awaiting_seller_payout'
+                        ? 'bg-nomad-greenSoft text-nomad-green border-nomad-green/25'
+                        : o.payment_status === 'disputed_held'
+                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                          : o.payment_status === 'refunded'
+                            ? 'bg-purple-50 text-purple-700 border-purple-200'
+                            : 'bg-surface-bg text-ink-secondary border-surface-border';
+                  return (
+                  <div key={o.id} className="p-4 sm:p-5 rounded-2xl bg-white border border-surface-border space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="flex items-center gap-4">
+                        <img src={o.images?.[0] || '/media/products/prod_01.jpg'} alt={o.title_en} className="w-20 h-16 rounded-xl object-cover shrink-0" />
+                        <div className="space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                            <span className="uppercase text-nomad-green">{translateOrderOrListingStatus(o.order_type, lang)}</span>
+                            <span>·</span>
+                            <span className="font-mono text-ink-muted">{o.order_code}</span>
+                            <span className={`px-2 py-0.5 rounded-full ${
+                              o.status === 'completed'
+                                ? 'bg-nomad-emerald/15 text-nomad-emerald'
+                                : o.status === 'disputed' || o.status === 'cancelled'
+                                  ? 'bg-red-50 text-red-700'
+                                  : 'bg-amber-100 text-amber-800'
+                            }`}>
+                              {translateOrderOrListingStatus(o.status, lang)}
+                            </span>
+                            {o.payment_status && (
+                              <span className={`px-2 py-0.5 rounded-full border ${payTone}`}>
+                                {translateOrderOrListingStatus(o.payment_status, lang)}
+                              </span>
+                            )}
+                          </div>
+                          <Link to={`/listing/${o.listing_id}`} className="font-bold text-sm hover:underline block">
+                            {pickLang(o.title_en, o.title_pl, lang)}
+                          </Link>
+                          <div className="text-xs text-ink-muted">
+                            {lang === 'pl' ? 'Sprzedawca' : 'Seller'}: {o.seller_name} · {lang === 'pl' ? 'Punkt' : 'Hub'}: {o.handover_spot}
+                            {o.rent_start && ` · ${o.rent_start} → ${o.rent_end}`}
+                          </div>
+                          {(o.deposit_pln > 0 || (o.refund_amount_pln || 0) > 0) && (
+                            <div className="text-[11px] text-ink-secondary">
+                              {o.deposit_pln > 0 && (
+                                <span>
+                                  {lang === 'pl' ? 'Kaucja zwrotna' : 'Refundable deposit'}: {formatMoney(o.deposit_pln, currency, eurRate)}
+                                </span>
+                              )}
+                              {(o.refund_amount_pln || 0) > 0 && (
+                                <span className="ml-2 font-semibold text-purple-700">
+                                  {lang === 'pl' ? 'Zwrócono' : 'Refunded'}: {formatMoney(o.refund_amount_pln || 0, currency, eurRate)}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                       </div>
-                    </div>
-                    <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 w-full sm:w-auto pt-2 sm:pt-0 border-t sm:border-0 border-surface-border">
-                      <span className="font-display font-extrabold text-base mr-auto sm:mr-1">{formatMoney(o.total_pln, currency, eurRate)}</span>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {o.status === 'pending' && (
-                          <>
-                            <span className="px-3 py-1.5 rounded-full bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-semibold">
-                              {lang === 'pl' ? 'Oczekuje na akceptację sprzedawcy (48h)' : 'Awaiting seller approval (48h)'}
-                            </span>
+                      <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 w-full sm:w-auto pt-2 sm:pt-0 border-t sm:border-0 border-surface-border">
+                        <span className="font-display font-extrabold text-base mr-auto sm:mr-1">{formatMoney(o.total_pln, currency, eurRate)}</span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {o.payment_status === 'awaiting_payment' && o.status !== 'cancelled' && (
                             <button
                               type="button"
-                              onClick={() => requestCancelOrder(o.id)}
-                              className="px-3.5 py-2 rounded-full border border-red-200 text-red-600 text-xs font-bold"
+                              disabled={payingOrderId === o.id}
+                              onClick={() => handlePayOrder(o)}
+                              className="px-3.5 py-2 rounded-full bg-nomad-green hover:bg-nomad-greenDark text-white text-xs font-bold inline-flex items-center gap-1.5"
                             >
-                              {lang === 'pl' ? 'Anuluj' : 'Cancel'}
+                              <CreditCard className="w-3.5 h-3.5" />
+                              {payingOrderId === o.id
+                                ? '...'
+                                : lang === 'pl' ? 'Opłać w Escrow' : 'Pay Now (Escrow)'}
                             </button>
-                          </>
-                        )}
-                        {(o.status === 'confirmed' || o.status === 'active') && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => handleOrderStatus(o.id, 'completed')}
-                              className="px-3.5 py-2 rounded-full bg-nomad-emerald text-white text-xs font-bold"
-                            >
-                              {t.dash.confirmHandover}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setClaimOrderId(o.id);
-                                setClaimReason('');
-                              }}
-                              className="px-3.5 py-2 rounded-full border border-amber-300 bg-amber-50 text-amber-900 text-xs font-bold"
-                            >
-                              {lang === 'pl' ? 'Zgłoś problem (48h)' : 'Report Issue (48h)'}
-                            </button>
-                            {o.status !== 'active' && (
+                          )}
+                          {o.status === 'pending' && (
+                            <>
+                              <span className="px-3 py-1.5 rounded-full bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-semibold">
+                                {isPaidOnline
+                                  ? lang === 'pl' ? 'Opłacone (Escrow) — czeka na akceptację sprzedawcy' : 'Paid in Escrow — awaiting seller approval'
+                                  : lang === 'pl' ? 'Oczekuje na akceptację sprzedawcy (48h)' : 'Awaiting seller approval (48h)'}
+                              </span>
                               <button
                                 type="button"
-                                onClick={() => requestCancelOrder(o.id)}
+                                onClick={() => requestCancelOrder(o)}
                                 className="px-3.5 py-2 rounded-full border border-red-200 text-red-600 text-xs font-bold"
                               >
                                 {lang === 'pl' ? 'Anuluj' : 'Cancel'}
                               </button>
-                            )}
-                          </>
-                        )}
-                        <Link to={`/listing/${o.listing_id}#reviews`} className="px-3.5 py-2 rounded-full border border-surface-border text-xs font-bold hover:bg-surface-muted">
-                          {t.dash.leaveReviewBtn}
-                        </Link>
+                            </>
+                          )}
+                          {(o.status === 'confirmed' || o.status === 'active') && (
+                            <>
+                              {canConfirmHandover && (
+                                <button
+                                  type="button"
+                                  onClick={() => requestConfirmHandover(o)}
+                                  className="px-3.5 py-2 rounded-full bg-nomad-emerald text-white text-xs font-bold"
+                                >
+                                  {o.payment_status === 'held_in_escrow'
+                                    ? lang === 'pl' ? 'Potwierdź odbiór i wypłać' : 'Confirm Receipt & Release Payout'
+                                    : t.dash.confirmHandover}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setClaimOrderId(o.id);
+                                  setClaimReason('');
+                                }}
+                                className="px-3.5 py-2 rounded-full border border-amber-300 bg-amber-50 text-amber-900 text-xs font-bold"
+                              >
+                                {lang === 'pl' ? 'Zgłoś problem (48h)' : 'Report Issue (48h)'}
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => toggleOrderLedger(o.id)}
+                            className="px-3 py-2 rounded-full border border-surface-border text-xs font-bold hover:bg-surface-muted inline-flex items-center gap-1"
+                          >
+                            <History className="w-3.5 h-3.5" />
+                            {lang === 'pl' ? 'Historia Escrow' : 'Escrow Log'}
+                          </button>
+                          <Link to={`/listing/${o.listing_id}#reviews`} className="px-3.5 py-2 rounded-full border border-surface-border text-xs font-bold hover:bg-surface-muted">
+                            {t.dash.leaveReviewBtn}
+                          </Link>
+                        </div>
                       </div>
                     </div>
+
+                    {ledgerState?.open && (
+                      <div className="pt-3 border-t border-surface-border bg-surface-bg/70 -mx-1 px-3 py-2.5 rounded-xl space-y-1.5">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+                          {lang === 'pl' ? 'Dziennik Escrow i Płatności' : 'Escrow Audit Log'}
+                        </div>
+                        {ledgerState.loading ? (
+                          <div className="text-xs text-ink-muted">...</div>
+                        ) : ledgerState.entries.length === 0 ? (
+                          <div className="text-xs text-ink-muted">
+                            {lang === 'pl' ? 'Brak zdarzeń płatności dla tego zamówienia.' : 'No escrow events recorded yet.'}
+                          </div>
+                        ) : (
+                          <div className="space-y-1">
+                            {ledgerState.entries.map((ev) => (
+                              <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <span className="font-semibold text-ink-primary">
+                                  {ev.event_type} · <span className="font-normal text-ink-secondary">{ev.note}</span>
+                                </span>
+                                <span className="font-mono text-[11px] text-ink-muted">
+                                  {ev.amount_pln > 0 ? `${formatMoney(ev.amount_pln, currency, eurRate)} · ` : ''}
+                                  {ev.provider_ref || ev.provider} ·{' '}
+                                  {new Date(ev.created_at.includes('T') ? ev.created_at : `${ev.created_at.replace(' ', 'T')}Z`).toLocaleString()}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
 
@@ -894,59 +1617,158 @@ export const DashboardPage: React.FC = () => {
                   {lang === 'pl' ? 'Brak przychodzących zamówień.' : 'No incoming buyer orders yet.'}
                 </div>
               ) : (
-                data?.soldOrRentedOut.map((o) => (
-                  <div key={o.id} className="p-4 rounded-2xl bg-white border border-surface-border flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div className="flex items-center gap-4">
-                      <img src={o.images?.[0] || '/media/products/prod_01.jpg'} alt={o.title_en} className="w-16 h-14 rounded-xl object-cover shrink-0" />
-                      <div>
-                        <div className="text-[11px] font-bold text-nomad-emerald uppercase">
-                          {translateOrderOrListingStatus(o.order_type, lang)} · {o.order_code} · {translateOrderOrListingStatus(o.status, lang)}
-                        </div>
-                        <div className="font-bold text-sm">{pickLang(o.title_en, o.title_pl, lang)}</div>
-                        <div className="text-xs text-ink-muted">
-                          {lang === 'pl' ? 'Kupujący' : 'Buyer'}: {o.buyer_name} · {o.handover_spot}
+                data?.soldOrRentedOut.map((o) => {
+                  const sellerPayout = Number(o.seller_payout_pln || (o.unit_price_pln + (o.delivery_fee_pln || 0)));
+                  const ledgerState = expandedLedger[o.id];
+                  return (
+                  <div key={o.id} className="p-4 rounded-2xl bg-white border border-surface-border space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="flex items-center gap-4">
+                        <img src={o.images?.[0] || '/media/products/prod_01.jpg'} alt={o.title_en} className="w-16 h-14 rounded-xl object-cover shrink-0" />
+                        <div className="space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                            <span className="text-nomad-emerald uppercase">{translateOrderOrListingStatus(o.order_type, lang)}</span>
+                            <span>·</span>
+                            <span className="font-mono text-ink-muted">{o.order_code}</span>
+                            <span>·</span>
+                            <span>{translateOrderOrListingStatus(o.status, lang)}</span>
+                            {o.payment_status && (
+                              <span className="px-2 py-0.5 rounded-full bg-surface-bg border border-surface-border text-ink-secondary">
+                                {translateOrderOrListingStatus(o.payment_status, lang)}
+                              </span>
+                            )}
+                            {o.payout_status && o.payout_status !== 'cash_direct' && o.payout_status !== 'not_funded' && (
+                              <span className={`px-2 py-0.5 rounded-full border ${
+                                o.payout_status === 'released'
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : o.payout_status === 'awaiting_seller_onboarding'
+                                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                    : 'bg-nomad-greenSoft text-nomad-green border-nomad-green/25'
+                              }`}>
+                                {translateOrderOrListingStatus(o.payout_status, lang)}
+                              </span>
+                            )}
+                          </div>
+                          <div className="font-bold text-sm">{pickLang(o.title_en, o.title_pl, lang)}</div>
+                          <div className="text-xs text-ink-muted">
+                            {lang === 'pl' ? 'Kupujący' : 'Buyer'}: {o.buyer_name} · {o.handover_spot}
+                          </div>
+                          <div className="text-[11px] font-semibold text-nomad-green">
+                            {lang === 'pl' ? 'Twoja wypłata' : 'Your payout'}: {formatMoney(sellerPayout, currency, eurRate)}
+                            {o.stripe_transfer_id && (
+                              <span title={o.stripe_transfer_id} className="ml-2 font-mono text-ink-muted">
+                                ({o.stripe_transfer_id.length > 16 ? `${o.stripe_transfer_id.slice(0, 14)}…` : o.stripe_transfer_id})
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-display font-extrabold text-base">{formatMoney(o.total_pln, currency, eurRate)}</span>
-                      {o.status === 'pending' && (
-                        <>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-display font-extrabold text-base">{formatMoney(o.total_pln, currency, eurRate)}</span>
+                        {o.payout_status === 'awaiting_seller_onboarding' && (
                           <button
                             type="button"
-                            onClick={() => handleOrderStatus(o.id, 'confirmed')}
-                            className="px-3.5 py-2 rounded-full bg-nomad-emerald text-white text-xs font-bold hover:opacity-90"
+                            disabled={connectBusy}
+                            onClick={handleConnectPayout}
+                            className="px-3.5 py-2 rounded-full bg-nomad-green hover:bg-nomad-greenDark text-white text-xs font-bold inline-flex items-center gap-1.5"
                           >
-                            {lang === 'pl' ? 'Potwierdź zamówienie' : 'Accept Order'}
+                            <Wallet className="w-3.5 h-3.5" />
+                            {lang === 'pl'
+                              ? `Podłącz konto i odbierz ${formatMoney(sellerPayout, currency, eurRate)}`
+                              : `Connect Payout to Claim ${formatMoney(sellerPayout, currency, eurRate)}`}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => requestCancelOrder(o.id)}
-                            className="px-3.5 py-2 rounded-full border border-red-200 text-red-600 text-xs font-bold"
-                          >
-                            {lang === 'pl' ? 'Odrzuć' : 'Decline'}
-                          </button>
-                        </>
-                      )}
-                      {(o.status === 'confirmed' || o.status === 'active') && (
-                        <>
-                          <span className="px-3 py-1.5 rounded-full bg-surface-bg border border-surface-border text-[11px] font-semibold text-ink-secondary">
-                            {lang === 'pl' ? 'Oczekuje na potwierdzenie kupującego' : 'Awaiting buyer handover confirmation'}
-                          </span>
-                          {o.status !== 'active' && (
+                        )}
+                        {o.status === 'pending' && (
+                          <>
+                            {o.payment_method === 'cash_escrow' ||
+                            ['held_in_escrow', 'held_awaiting_seller_payout', 'released_to_seller'].includes(o.payment_status) ? (
+                              <button
+                                type="button"
+                                onClick={() => handleOrderStatus(o.id, 'confirmed')}
+                                className="px-3.5 py-2 rounded-full bg-nomad-emerald text-white text-xs font-bold hover:opacity-90"
+                              >
+                                {lang === 'pl' ? 'Potwierdź zamówienie' : 'Accept Order'}
+                              </button>
+                            ) : (
+                              <span className="px-3 py-1.5 rounded-full bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-semibold">
+                                {lang === 'pl' ? 'Czeka na płatność kupującego w Escrow' : 'Awaiting buyer escrow payment'}
+                              </span>
+                            )}
                             <button
                               type="button"
-                              onClick={() => requestCancelOrder(o.id)}
+                              onClick={() => requestCancelOrder(o)}
                               className="px-3.5 py-2 rounded-full border border-red-200 text-red-600 text-xs font-bold"
                             >
-                              {lang === 'pl' ? 'Anuluj' : 'Cancel'}
+                              {lang === 'pl' ? 'Odrzuć' : 'Decline'}
                             </button>
-                          )}
-                        </>
-                      )}
+                          </>
+                        )}
+                        {(o.status === 'confirmed' || o.status === 'active') && (
+                          <>
+                            <span className="px-3 py-1.5 rounded-full bg-surface-bg border border-surface-border text-[11px] font-semibold text-ink-secondary">
+                              {lang === 'pl' ? 'Oczekuje na potwierdzenie kupującego' : 'Awaiting buyer handover confirmation'}
+                            </span>
+                            {o.status !== 'active' && (
+                              <button
+                                type="button"
+                                onClick={() => requestCancelOrder(o)}
+                                className="px-3.5 py-2 rounded-full border border-red-200 text-red-600 text-xs font-bold"
+                              >
+                                {lang === 'pl' ? 'Anuluj' : 'Cancel'}
+                              </button>
+                            )}
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => toggleOrderLedger(o.id)}
+                          className="px-3 py-2 rounded-full border border-surface-border text-xs font-bold hover:bg-surface-muted inline-flex items-center gap-1"
+                        >
+                          <History className="w-3.5 h-3.5" />
+                          {lang === 'pl' ? 'Historia' : 'Escrow Log'}
+                        </button>
+                      </div>
                     </div>
+
+                    {o.escrow_release_error && (
+                      <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                        <span>{o.escrow_release_error}</span>
+                      </div>
+                    )}
+
+                    {ledgerState?.open && (
+                      <div className="pt-3 border-t border-surface-border bg-surface-bg/70 -mx-1 px-3 py-2.5 rounded-xl space-y-1.5">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+                          {lang === 'pl' ? 'Dziennik Escrow i Płatności' : 'Escrow Audit Log'}
+                        </div>
+                        {ledgerState.loading ? (
+                          <div className="text-xs text-ink-muted">...</div>
+                        ) : ledgerState.entries.length === 0 ? (
+                          <div className="text-xs text-ink-muted">
+                            {lang === 'pl' ? 'Brak zdarzeń płatności dla tego zamówienia.' : 'No escrow events recorded yet.'}
+                          </div>
+                        ) : (
+                          <div className="space-y-1">
+                            {ledgerState.entries.map((ev) => (
+                              <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <span className="font-semibold text-ink-primary">
+                                  {ev.event_type} · <span className="font-normal text-ink-secondary">{ev.note}</span>
+                                </span>
+                                <span className="font-mono text-[11px] text-ink-muted">
+                                  {ev.amount_pln > 0 ? `${formatMoney(ev.amount_pln, currency, eurRate)} · ` : ''}
+                                  {ev.provider_ref || ev.provider} ·{' '}
+                                  {new Date(ev.created_at.includes('T') ? ev.created_at : `${ev.created_at.replace(' ', 'T')}Z`).toLocaleString()}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
@@ -987,6 +1809,13 @@ export const DashboardPage: React.FC = () => {
                                 className="px-2 py-1 rounded-lg bg-nomad-emerald text-white font-bold"
                               >
                                 {lang === 'pl' ? 'Zapisz' : 'Save'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingPriceId(null)}
+                                className="px-2 py-1 rounded-lg border border-surface-border font-bold text-ink-muted hover:text-ink-primary"
+                              >
+                                {lang === 'pl' ? 'Anuluj' : 'Cancel'}
                               </button>
                             </div>
                           ) : (
@@ -1127,14 +1956,14 @@ export const DashboardPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <label className="block">
-                  <span className="text-xs font-bold text-ink-secondary">{t.auth.nameLabel}</span>
-                  <input required value={profName} onChange={(e) => setProfName(e.target.value)} className="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-surface-border text-sm" />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+                <label className="flex flex-col justify-between h-full gap-1">
+                  <span className="text-xs font-bold text-ink-secondary leading-tight">{t.auth.nameLabel}</span>
+                  <input required value={profName} onChange={(e) => setProfName(e.target.value)} className="w-full h-[42px] px-3.5 rounded-xl border border-surface-border text-sm" />
                 </label>
-                <label className="block">
-                  <span className="text-xs font-bold text-ink-secondary">{t.auth.homeCityLabel}</span>
-                  <input value={profHome} onChange={(e) => setProfHome(e.target.value)} className="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-surface-border text-sm" />
+                <label className="flex flex-col justify-between h-full gap-1">
+                  <span className="text-xs font-bold text-ink-secondary leading-tight">{t.auth.homeCityLabel}</span>
+                  <input value={profHome} onChange={(e) => setProfHome(e.target.value)} className="w-full h-[42px] px-3.5 rounded-xl border border-surface-border text-sm" />
                 </label>
               </div>
 
@@ -1152,9 +1981,9 @@ export const DashboardPage: React.FC = () => {
               {/* Account Verification (Email & SMS OTP) */}
               <div className="p-4 sm:p-6 rounded-3xl bg-white border border-surface-border space-y-3.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <h3 className="font-display font-bold text-base flex items-center gap-2">
+                  <h3 className="font-display font-bold text-lg flex items-center gap-2">
                     <ShieldCheck className={`w-5 h-5 ${user.verified ? 'text-nomad-emerald' : 'text-nomad-amber'}`} />
-                    {lang === 'pl' ? 'Weryfikacja konta (E-mail lub SMS)' : 'Member Verification (Email or SMS)'}
+                    {lang === 'pl' ? 'Weryfikacja konta (E-mail + SMS)' : 'Member Verification (Email + SMS)'}
                   </h3>
                   {Boolean(user.verified) && (
                     <span className="px-2.5 py-0.5 rounded-full bg-nomad-emerald/15 text-nomad-emerald text-[11px] font-bold">
@@ -1268,11 +2097,164 @@ export const DashboardPage: React.FC = () => {
                 </button>
               </form>
 
+              {/* Google Account Connection */}
+              <div className="p-6 rounded-3xl bg-white border border-surface-border space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h3 className="font-display font-bold text-base flex items-center gap-2">
+                    <GoogleLogoSvg size={18} />
+                    {lang === 'pl' ? 'Konto Google' : 'Google Account'}
+                  </h3>
+                  {user.has_google ? (
+                    <span className="px-2.5 py-0.5 rounded-full bg-nomad-emerald/15 text-nomad-emerald text-[11px] font-bold">
+                      {lang === 'pl' ? 'Połączono' : 'Connected'}
+                    </span>
+                  ) : (
+                    <span className="px-2.5 py-0.5 rounded-full bg-surface-muted text-ink-muted text-[11px] font-semibold">
+                      {lang === 'pl' ? 'Niepołączono' : 'Not connected'}
+                    </span>
+                  )}
+                </div>
+
+                {user.has_google ? (
+                  <div className="space-y-2.5">
+                    <p className="text-xs text-ink-secondary leading-relaxed">
+                      {lang === 'pl'
+                        ? 'Możesz logować się jednym kliknięciem przez swoje konto Google.'
+                        : 'You can sign in with one click using your linked Google account.'}
+                    </p>
+                    {user.has_password ? (
+                      <button
+                        type="button"
+                        disabled={googleLinkBusy}
+                        onClick={async () => {
+                          setGoogleLinkBusy(true);
+                          try {
+                            const res = await api<{ user: User }>('/api/auth/google/link', { method: 'DELETE' });
+                            setUser(res.user);
+                            notify(lang === 'pl' ? 'Odłączono konto Google.' : 'Google account disconnected.', 'info');
+                          } catch (err) {
+                            notify((err as Error).message, 'err');
+                          } finally {
+                            setGoogleLinkBusy(false);
+                          }
+                        }}
+                        className="px-4 py-2 rounded-full border border-surface-border hover:border-red-300 hover:bg-red-50 hover:text-red-700 text-xs font-bold transition disabled:opacity-50"
+                      >
+                        {googleLinkBusy
+                          ? '...'
+                          : lang === 'pl' ? 'Odłącz konto Google' : 'Disconnect Google'}
+                      </button>
+                    ) : (
+                      <p className="text-[11px] text-ink-muted">
+                        {lang === 'pl'
+                          ? 'Aby odłączyć Google, najpierw ustaw hasło do konta powyżej, aby nie stracić dostępu.'
+                          : 'Set an account password above before disconnecting Google so you always have a way to sign in.'}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <p className="text-xs text-ink-secondary leading-relaxed">
+                      {lang === 'pl'
+                        ? 'Połącz swoje konto Google, aby logować się szybciej bez hasła.'
+                        : 'Connect your Google account for fast one-click sign-in.'}
+                    </p>
+                    {user.role === 'admin' ? (
+                      <p className="text-[11px] text-ink-muted">
+                        {lang === 'pl'
+                          ? 'Konta administratorów nie mogą być łączone z Google.'
+                          : 'Administrator accounts cannot be linked with Google.'}
+                      </p>
+                    ) : googleAuthCfg.googleOAuthEnabled ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          window.location.href = `/api/auth/google/start?mode=link&returnTo=${encodeURIComponent('/dashboard?tab=account')}`;
+                        }}
+                        className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-full border border-surface-border bg-white hover:bg-surface-bg text-xs font-bold shadow-sm transition"
+                      >
+                        <GoogleLogoSvg size={16} />
+                        {lang === 'pl' ? 'Połącz z Google' : 'Connect Google Account'}
+                      </button>
+                    ) : googleAuthCfg.googleClientId ? (
+                      <div ref={googleLinkBtnRef} />
+                    ) : googleAuthCfg.googleDemoMode ? (
+                      !googleLinkDemoOpen ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGoogleLinkDemoEmail(user.email || '');
+                            setGoogleLinkDemoOpen(true);
+                          }}
+                          className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-full border border-surface-border bg-white hover:bg-surface-bg text-xs font-bold shadow-sm transition"
+                        >
+                          <GoogleLogoSvg size={16} />
+                          {lang === 'pl' ? 'Połącz z Google (Demo)' : 'Connect Google Account (Demo)'}
+                        </button>
+                      ) : (
+                        <div className="p-3 rounded-2xl bg-surface-bg border border-surface-border space-y-2">
+                          <div className="flex gap-2">
+                            <input
+                              type="email"
+                              value={googleLinkDemoEmail}
+                              onChange={(e) => setGoogleLinkDemoEmail(e.target.value)}
+                              placeholder="your.name@gmail.com"
+                              className="flex-1 px-3 py-1.5 rounded-xl border border-surface-border bg-white text-xs"
+                            />
+                            <button
+                              type="button"
+                              disabled={!googleLinkDemoEmail.includes('@') || googleLinkBusy}
+                              onClick={async () => {
+                                setGoogleLinkBusy(true);
+                                try {
+                                  const res = await api<{ user: User }>('/api/auth/google/link', {
+                                    method: 'POST',
+                                    body: JSON.stringify({
+                                      demoProfile: {
+                                        email: googleLinkDemoEmail.trim(),
+                                        name: user.name,
+                                      },
+                                    }),
+                                  });
+                                  setUser(res.user);
+                                  setGoogleLinkDemoOpen(false);
+                                  notify(lang === 'pl' ? 'Konto Google zostało połączone.' : 'Google account connected.');
+                                } catch (err) {
+                                  notify((err as Error).message, 'err');
+                                } finally {
+                                  setGoogleLinkBusy(false);
+                                }
+                              }}
+                              className="px-3 py-1.5 rounded-xl bg-ink-primary text-white text-xs font-bold disabled:opacity-40"
+                            >
+                              {googleLinkBusy ? '...' : lang === 'pl' ? 'Połącz' : 'Connect'}
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setGoogleLinkDemoOpen(false)}
+                            className="text-[11px] text-ink-muted hover:text-ink-primary"
+                          >
+                            {lang === 'pl' ? 'Anuluj' : 'Cancel'}
+                          </button>
+                        </div>
+                      )
+                    ) : (
+                      <p className="text-[11px] text-ink-muted">
+                        {lang === 'pl'
+                          ? 'Logowanie Google nie jest obecnie skonfigurowane na serwerze.'
+                          : 'Google Sign-In is not currently configured on this server.'}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+
               {/* RODO / GDPR Data Rights & PKE Marketing Consent */}
               <div className="p-6 rounded-3xl bg-white border border-surface-border space-y-3.5">
                 <h3 className="font-display font-bold text-base flex items-center gap-2">
                   <ShieldCheck className="w-4 h-4 text-nomad-emerald" />
-                  {lang === 'pl' ? 'Prawa danych RODO i zgody PKE' : 'Privacy, RODO Rights & Consents'}
+                  {lang === 'pl' ? 'Prawa danych RODO i zgody PKE' : 'Privacy, GDPR Rights & Consents'}
                 </h3>
                 <label className="flex items-start justify-between gap-3 p-3 rounded-2xl bg-surface-bg border border-surface-border cursor-pointer">
                   <div className="text-xs leading-snug">
@@ -1336,6 +2318,80 @@ export const DashboardPage: React.FC = () => {
                 </div>
               </div>
 
+              {/* Seller Payout Account (Stripe Connect Express / Demo Escrow) */}
+              <div className="p-6 rounded-3xl bg-white border border-surface-border space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <Wallet className="w-4 h-4 text-nomad-green" />
+                    <h3 className="font-display font-bold text-base">
+                      {lang === 'pl' ? 'Konto wypłat sprzedawcy (Escrow)' : 'Seller Payout Account (Escrow)'}
+                    </h3>
+                  </div>
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-surface-bg border border-surface-border">
+                    {paymentConfig.stripeConfigured ? `Stripe ${paymentConfig.stripeMode}` : 'Demo Escrow'}
+                  </span>
+                </div>
+                <p className="text-xs text-ink-secondary leading-relaxed">
+                  {lang === 'pl'
+                    ? 'Środki za Twoje sprzedaże pozostają w bezpiecznym depozycie Nomady i trafiają bezpośrednio na Twoje konto po potwierdzeniu odbioru przez kupującego.'
+                    : 'Earnings from your sales are held in Nomady Escrow and transferred directly to your connected payout account as soon as the buyer confirms receipt.'}
+                </p>
+                {data?.escrowSummary?.payouts_enabled ? (
+                  <div className="p-3 rounded-2xl bg-nomad-greenSoft/70 border border-nomad-green/25 flex flex-wrap items-center justify-between gap-3">
+                    <div className="text-xs font-bold text-nomad-green flex items-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4" />
+                      {lang === 'pl' ? 'Wypłaty włączone' : 'Payouts Enabled'}
+                      {data.escrowSummary.payout_iban_last4 && ` · IBAN •••• ${data.escrowSummary.payout_iban_last4}`}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {data.escrowSummary.pending_claim_count > 0 && (
+                        <button
+                          type="button"
+                          disabled={connectBusy}
+                          onClick={handleClaimPendingPayouts}
+                          className="px-3.5 py-1.5 rounded-full bg-nomad-green text-white text-xs font-bold"
+                        >
+                          {lang === 'pl'
+                            ? `Odbierz ${formatMoney(data.escrowSummary.awaiting_onboarding_pln, currency, eurRate)}`
+                            : `Claim ${formatMoney(data.escrowSummary.awaiting_onboarding_pln, currency, eurRate)}`}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={connectBusy}
+                        onClick={handleOpenStripeDashboard}
+                        className="px-3.5 py-1.5 rounded-full border border-nomad-green/30 bg-white text-nomad-green text-xs font-bold inline-flex items-center gap-1"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        {lang === 'pl' ? 'Panel wypłat' : 'Payout Dashboard'}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl bg-surface-bg border border-surface-border">
+                    <div className="text-xs text-ink-secondary">
+                      {data?.escrowSummary && data.escrowSummary.awaiting_onboarding_pln > 0
+                        ? lang === 'pl'
+                          ? `Masz ${formatMoney(data.escrowSummary.awaiting_onboarding_pln, currency, eurRate)} gotowe do wypłaty!`
+                          : `You have ${formatMoney(data.escrowSummary.awaiting_onboarding_pln, currency, eurRate)} waiting to be claimed!`
+                        : lang === 'pl'
+                          ? 'Podłącz konto wypłat (Stripe Express), aby otrzymywać przelewy.'
+                          : 'Connect a payout account (Stripe Express) to receive automatic seller transfers.'}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={connectBusy}
+                      onClick={handleConnectPayout}
+                      className="px-4 py-2 rounded-full bg-nomad-green hover:bg-nomad-greenDark text-white text-xs font-bold"
+                    >
+                      {connectBusy
+                        ? '...'
+                        : lang === 'pl' ? 'Podłącz konto wypłat' : 'Connect Payout Account'}
+                    </button>
+                  </div>
+                )}
+              </div>
+
               <button
                 type="button"
                 onClick={logout}
@@ -1370,13 +2426,31 @@ export const DashboardPage: React.FC = () => {
                   ? 'Tej operacji nie można cofnąć. Wszystkie Twoje ogłoszenia, zapisane miasta, wiadomości oraz profil zostaną trwale usunięte (po zakończeniu aktywnych zamówień).'
                   : 'This action cannot be undone. Your profile, listings, visited cities, and messages will be permanently deleted once any open orders are resolved.'}
               </p>
-              <input
-                type="password"
-                value={deletePassword}
-                onChange={(e) => setDeletePassword(e.target.value)}
-                placeholder={lang === 'pl' ? 'Potwierdź obecne hasło (jeśli ustawione)' : 'Confirm current password (if set)'}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-surface-border text-sm"
-              />
+              {user.has_password !== false ? (
+                <input
+                  type="password"
+                  required
+                  value={deletePassword}
+                  onChange={(e) => setDeletePassword(e.target.value)}
+                  placeholder={lang === 'pl' ? 'Potwierdź obecne hasło *' : 'Confirm current password *'}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-surface-border text-sm"
+                />
+              ) : (
+                <label className="flex items-start gap-2.5 text-xs text-ink-secondary cursor-pointer p-3 rounded-xl bg-red-50 border border-red-200">
+                  <input
+                    type="checkbox"
+                    required
+                    checked={confirmDeleteChecked}
+                    onChange={(e) => setConfirmDeleteChecked(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 accent-red-600 shrink-0"
+                  />
+                  <span>
+                    {lang === 'pl'
+                      ? 'Potwierdzam trwałe usunięcie mojego konta powiązanego z Google.'
+                      : 'I confirm I want to permanently delete my Google-linked account.'}
+                  </span>
+                </label>
+              )}
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
@@ -1478,14 +2552,101 @@ export const DashboardPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  disabled={confirmBusy}
                   onClick={async () => {
                     const fn = confirmAction.onConfirm;
-                    setConfirmAction(null);
-                    await fn();
+                    setConfirmBusy(true);
+                    try {
+                      await fn();
+                      setConfirmAction(null);
+                    } finally {
+                      setConfirmBusy(false);
+                    }
                   }}
-                  className="px-5 py-2 rounded-full bg-red-600 hover:bg-red-700 text-white text-xs font-bold"
+                  className={`px-5 py-2 rounded-full text-white text-xs font-bold disabled:opacity-50 ${
+                    confirmAction.confirmTone === 'green'
+                      ? 'bg-nomad-green hover:bg-nomad-greenDark'
+                      : 'bg-red-600 hover:bg-red-700'
+                  }`}
                 >
-                  {lang === 'pl' ? 'Potwierdź' : 'Confirm'}
+                  {confirmBusy ? '...' : confirmAction.confirmLabel || (lang === 'pl' ? 'Potwierdź' : 'Confirm')}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Demo Escrow Payment Modal (for paying awaiting_payment orders locally without live Stripe keys) */}
+      {pendingDemoPay &&
+        createPortal(
+          <div
+            onClick={() => !demoPayBusy && setPendingDemoPay(null)}
+            className="fixed inset-0 z-[126] bg-black/70 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-t-[28px] sm:rounded-3xl bg-white border border-surface-border p-5 sm:p-6 space-y-4 shadow-cinema"
+            >
+              <div className="flex items-center gap-2.5 text-nomad-green">
+                <Lock className="w-5 h-5" />
+                <h3 className="font-display font-bold text-lg">
+                  {lang === 'pl' ? 'Depozyt Escrow (Tryb Testowy)' : 'Nomady Escrow Checkout (Demo Mode)'}
+                </h3>
+              </div>
+              <p className="text-xs text-ink-secondary leading-relaxed">
+                {lang === 'pl'
+                  ? `Zasilasz zamówienie ${pendingDemoPay.orderCode}. Kwota zostanie zatrzymana na koncie platformy Nomady i zwolniona dla sprzedawcy dopiero po potwierdzeniu odbioru.`
+                  : `Funding order ${pendingDemoPay.orderCode}. Funds remain locked in Nomady platform escrow until you confirm receipt after inspection.`}
+              </p>
+              <div className="p-3.5 rounded-2xl bg-nomad-greenSoft border border-nomad-green/25 flex items-center justify-between">
+                <span className="text-xs font-bold text-nomad-green">
+                  {lang === 'pl' ? 'Kwota do zabezpieczenia' : 'Amount Held in Escrow'}
+                </span>
+                <span className="font-display text-lg font-extrabold text-nomad-green">
+                  {formatMoney(pendingDemoPay.totalPln, currency, eurRate)}
+                </span>
+              </div>
+              <EscrowPaymentFields
+                method={demoPayMethod}
+                onMethodChange={(m) => {
+                  setDemoPayMethod(m);
+                  setDemoPayError(null);
+                }}
+                form={demoPayForm}
+                onFormChange={(next) => {
+                  setDemoPayForm(next);
+                  setDemoPayError(null);
+                }}
+                lang={lang}
+                stripeHosted={false}
+                error={demoPayError}
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={demoPayBusy}
+                  onClick={() => {
+                    setPendingDemoPay(null);
+                    setDemoPayError(null);
+                  }}
+                  className="px-4 py-2 rounded-full border border-surface-border text-xs font-bold"
+                >
+                  {lang === 'pl' ? 'Anuluj' : 'Cancel'}
+                </button>
+                <button
+                  type="button"
+                  disabled={demoPayBusy}
+                  onClick={handleConfirmDemoOrderPay}
+                  className="px-5 py-2.5 rounded-full bg-nomad-green hover:bg-nomad-greenDark text-white text-xs font-bold"
+                >
+                  {demoPayBusy
+                    ? '...'
+                    : lang === 'pl'
+                      ? `Zapłać · ${formatMoney(pendingDemoPay.totalPln, currency, eurRate)}`
+                      : `Pay & Hold · ${formatMoney(pendingDemoPay.totalPln, currency, eurRate)}`}
                 </button>
               </div>
             </div>

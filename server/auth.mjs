@@ -1,4 +1,4 @@
-import { JWT_SECRET, IS_PROD } from './env.mjs';
+import { ALLOW_DEMO_AUTH, JWT_SECRET, IS_PROD } from './env.mjs';
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { db } from './db.mjs';
@@ -103,13 +103,19 @@ export function extractAdminToken(req) {
 export function sanitizeUser(u) {
   if (!u) return null;
   // eslint-disable-next-line no-unused-vars
-  const { password_hash, google_id, token_version, ...safe } = u;
+  const { password_hash, google_id, token_version, stripe_account_id, ...safe } = u;
   return {
     ...safe,
     has_password: Boolean(password_hash),
+    has_google: Boolean(google_id),
     verified: Boolean(safe.verified),
     email_verified: Boolean(safe.email_verified),
     phone_verified: Boolean(safe.phone_verified),
+    has_stripe_account: Boolean(stripe_account_id),
+    stripe_onboarding_complete: Boolean(safe.stripe_onboarding_complete),
+    stripe_charges_enabled: Boolean(safe.stripe_charges_enabled),
+    stripe_payouts_enabled: Boolean(safe.stripe_payouts_enabled),
+    payout_iban_last4: safe.payout_iban_last4 || '',
   };
 }
 
@@ -201,9 +207,176 @@ export function requireAdmin(req, res, next) {
   });
 }
 
-export async function verifyGoogleCredential(idToken) {
-  const clientId = process.env.GOOGLE_CLIENT_ID;
+export const GOOGLE_OAUTH_STATE_COOKIE = 'nomady_g_state';
+export const GOOGLE_PENDING_COOKIE = 'nomady_g_pending';
+
+export function setGoogleCookie(res, name, value, maxAgeMs) {
+  res.cookie(name, value, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: COOKIE_SECURE,
+    maxAge: maxAgeMs,
+    path: '/api/auth/google',
+  });
+}
+
+export function clearGoogleCookie(res, name) {
+  res.clearCookie(name, {
+    path: '/api/auth/google',
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: COOKIE_SECURE,
+  });
+}
+
+export function signOAuthState(payload) {
+  return jwt.sign({ ...payload, scope: 'google_oauth_state' }, JWT_SECRET, {
+    algorithm: JWT_ALGORITHM,
+    expiresIn: '10m',
+  });
+}
+
+export function verifyOAuthState(token) {
+  if (!token || String(token).length > 2048) return null;
+  try {
+    const payload = jwt.verify(String(token), JWT_SECRET, { algorithms: [JWT_ALGORITHM] });
+    if (payload?.scope !== 'google_oauth_state') return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+export function signGooglePendingToken(profile) {
+  return jwt.sign(
+    {
+      google_id: String(profile.google_id),
+      email: String(profile.email).toLowerCase(),
+      name: String(profile.name || ''),
+      avatar_url: String(profile.avatar_url || ''),
+      scope: 'google_pending_signup',
+    },
+    JWT_SECRET,
+    { algorithm: JWT_ALGORITHM, expiresIn: '15m' }
+  );
+}
+
+export function verifyGooglePendingToken(token) {
+  if (!token || String(token).length > 2048) return null;
+  try {
+    const payload = jwt.verify(String(token), JWT_SECRET, { algorithms: [JWT_ALGORITHM] });
+    if (payload?.scope !== 'google_pending_signup' || !payload?.google_id || !payload?.email) return null;
+    return {
+      google_id: String(payload.google_id),
+      email: String(payload.email).toLowerCase(),
+      name: String(payload.name || ''),
+      avatar_url: String(payload.avatar_url || ''),
+      email_verified: true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function getGoogleOAuthConfig(req) {
+  const clientId = String(process.env.GOOGLE_CLIENT_ID || '').trim();
+  const clientSecret = String(process.env.GOOGLE_CLIENT_SECRET || '').trim();
+  const explicitRedirect = String(process.env.GOOGLE_REDIRECT_URI || '').trim();
+  let baseUrl = String(process.env.SITE_URL || '').trim().replace(/\/+$/, '');
+  if (req) {
+    const proto = req.get('x-forwarded-proto')?.split(',')[0]?.trim() || req.protocol || 'http';
+    const host = req.get('x-forwarded-host')?.split(',')[0]?.trim() || req.get('host');
+    if (host && (!IS_PROD || !baseUrl)) {
+      baseUrl = `${proto}://${host}`;
+    }
+  }
+  if (!baseUrl) baseUrl = 'http://localhost:3000';
+  const redirectUri = explicitRedirect || `${baseUrl}/api/auth/google/callback`;
+  return {
+    clientId,
+    clientSecret,
+    redirectUri,
+    oauthFlowEnabled: Boolean(clientId && clientSecret),
+    gsiEnabled: Boolean(clientId),
+    demoMode: ALLOW_DEMO_AUTH && !clientId,
+  };
+}
+
+let cachedGoogleJwks = null;
+let cachedGoogleJwksExpiresAt = 0;
+
+async function fetchGoogleJwks(forceRefresh = false) {
+  if (!forceRefresh && cachedGoogleJwks && Date.now() < cachedGoogleJwksExpiresAt) {
+    return cachedGoogleJwks;
+  }
+  const resp = await fetch('https://www.googleapis.com/oauth2/v3/certs', {
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!resp.ok) throw new Error('Failed to fetch Google JWKS');
+  const body = await resp.json();
+  const keys = Array.isArray(body?.keys) ? body.keys : [];
+  if (!keys.length) throw new Error('Empty Google JWKS');
+  const cc = resp.headers.get('cache-control') || '';
+  const maxAgeMatch = cc.match(/max-age=(\d+)/i);
+  const ttlMs = maxAgeMatch ? Math.max(60, Math.min(86400, Number(maxAgeMatch[1]))) * 1000 : 3600 * 1000;
+  cachedGoogleJwks = keys;
+  cachedGoogleJwksExpiresAt = Date.now() + ttlMs;
+  return keys;
+}
+
+function timingSafeNonceEqual(actual, expected) {
+  if (!expected) return true;
+  if (!actual || typeof actual !== 'string') return false;
+  const a = Buffer.from(actual, 'utf8');
+  const b = Buffer.from(String(expected), 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function mapGooglePayload(data) {
+  const emailVerified = data?.email_verified === 'true' || data?.email_verified === true;
+  if (!emailVerified || !data?.email || !data?.sub) return null;
+  return {
+    google_id: String(data.sub),
+    email: String(data.email).toLowerCase(),
+    name: data.name || String(data.email).split('@')[0],
+    avatar_url: data.picture || '',
+    email_verified: true,
+  };
+}
+
+export async function verifyGoogleCredential(idToken, { expectedNonce } = {}) {
+  const clientId = String(process.env.GOOGLE_CLIENT_ID || '').trim();
   if (!clientId || !idToken || String(idToken).length > 4096) return null;
+
+  let jwkUsed = false;
+  try {
+    const decoded = jwt.decode(String(idToken), { complete: true });
+    const kid = decoded?.header?.kid;
+    const alg = decoded?.header?.alg;
+    if (kid && alg === 'RS256') {
+      let keys = await fetchGoogleJwks(false);
+      let jwk = keys.find((k) => k.kid === kid);
+      if (!jwk) {
+        keys = await fetchGoogleJwks(true);
+        jwk = keys.find((k) => k.kid === kid);
+      }
+      if (jwk) {
+        jwkUsed = true;
+        const publicKey = crypto.createPublicKey({ key: jwk, format: 'jwk' });
+        const payload = jwt.verify(String(idToken), publicKey, {
+          algorithms: ['RS256'],
+          audience: clientId,
+          issuer: ['accounts.google.com', 'https://accounts.google.com'],
+        });
+        if (!timingSafeNonceEqual(payload?.nonce, expectedNonce)) return null;
+        return mapGooglePayload(payload);
+      }
+    }
+  } catch {
+    if (jwkUsed) return null;
+  }
+
   try {
     const url = `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`;
     const resp = await fetch(url, { signal: AbortSignal.timeout(8000) });
@@ -211,17 +384,11 @@ export async function verifyGoogleCredential(idToken) {
     const data = await resp.json();
     const issOk = data.iss === 'accounts.google.com' || data.iss === 'https://accounts.google.com';
     const notExpired = Number(data.exp) * 1000 > Date.now();
-    const emailVerified = data.email_verified === 'true' || data.email_verified === true;
-    if (data.aud !== clientId || !issOk || !notExpired || !emailVerified || !data.email || !data.sub) {
+    if (data.aud !== clientId || !issOk || !notExpired) {
       return null;
     }
-    return {
-      google_id: String(data.sub),
-      email: String(data.email).toLowerCase(),
-      name: data.name || String(data.email).split('@')[0],
-      avatar_url: data.picture || null,
-      email_verified: true,
-    };
+    if (!timingSafeNonceEqual(data.nonce, expectedNonce)) return null;
+    return mapGooglePayload(data);
   } catch {
     return null;
   }

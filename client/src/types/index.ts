@@ -1,6 +1,14 @@
 export type Lang = 'en' | 'pl';
 export type Currency = 'PLN' | 'EUR';
-export type MotionMode = 'hifi' | 'lofi';
+
+export interface PaymentConfig {
+  stripeConfigured: boolean;
+  stripeMode: 'live' | 'test' | 'demo';
+  publishableKey?: string;
+  webhookConfigured?: boolean;
+  demoEscrowEnabled?: boolean;
+  connectCountry?: string;
+}
 
 export interface User {
   id: number;
@@ -13,6 +21,7 @@ export interface User {
   email_verified?: number | boolean;
   phone_verified?: number | boolean;
   has_password?: boolean;
+  has_google?: boolean;
   phone?: string;
   status: string;
   home_city: string;
@@ -30,6 +39,11 @@ export interface User {
   response_time_pl?: string;
   terms_accepted_at?: string | null;
   marketing_consent?: number | boolean;
+  has_stripe_account?: boolean;
+  stripe_onboarding_complete?: boolean;
+  stripe_charges_enabled?: boolean;
+  stripe_payouts_enabled?: boolean;
+  payout_iban_last4?: string;
   created_at: string;
 }
 
@@ -200,6 +214,7 @@ export interface SiteSettings {
   contact_email?: string;
   partners_email?: string;
   social_instagram?: string;
+  social_facebook?: string;
   support_hours?: string;
   payment_provider_name?: string;
   terms_effective_date?: string;

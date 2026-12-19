@@ -22,6 +22,11 @@ interface Attendee {
 
 const EVENT_CATEGORIES = ['Rooftop Party', 'Gear Swap', 'Coworking', 'Social Mixer', 'Outdoor'];
 const PAGE_SIZE = 15;
+const defaultEventLocal = (hours = 18, mins = 30) => {
+  const d = new Date(Date.now() + 7 * 86400000);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(hours)}:${p(mins)}`;
+};
 
 export const AdminEventsPage: React.FC = () => {
   const { lang, currency, eurRate, districts, notify } = useAdmin();
@@ -47,8 +52,8 @@ export const AdminEventsPage: React.FC = () => {
     district: 'Śródmieście',
     venue: '',
     address: '',
-    start_at: '2026-12-27T18:30',
-    end_at: '2026-12-27T22:00',
+    start_at: defaultEventLocal(18, 30),
+    end_at: defaultEventLocal(22, 0),
     capacity: '40',
     price_pln: '0',
     cover_image: '/media/events/ev_01.jpg',
@@ -242,7 +247,7 @@ export const AdminEventsPage: React.FC = () => {
             onChange={(v) => { setStatusFilter(v); setPage(1); }}
           />
         </div>
-        <div className="w-40">
+        <div className="w-44">
           <CustomSelect
             value={districtFilter}
             minMenuWidth={170}
@@ -323,6 +328,7 @@ export const AdminEventsPage: React.FC = () => {
                 </div>
                 <button
                   type="button"
+                  aria-label={isPl ? 'Wyróżnij wydarzenie' : 'Toggle featured event'}
                   onClick={async () => {
                     try {
                       await api(`/api/admin/events/${ev.id}`, {
@@ -344,6 +350,7 @@ export const AdminEventsPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  aria-label={isPl ? 'Edytuj wydarzenie' : 'Edit event'}
                   onClick={() => openEdit(ev)}
                   className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:text-slate-900"
                 >
@@ -353,12 +360,14 @@ export const AdminEventsPage: React.FC = () => {
                   href={`/events/${ev.id}`}
                   target="_blank"
                   rel="noopener noreferrer"
+                  aria-label={isPl ? 'Otwórz stronę wydarzenia' : 'Open event page'}
                   className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-500 hover:text-slate-900"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                 </a>
                 <button
                   type="button"
+                  aria-label={isPl ? 'Usuń wydarzenie' : 'Delete event'}
                   onClick={async () => {
                     if (!window.confirm(isPl ? `Usunąć wydarzenie „${ev.title_en}”?` : `Delete event "${ev.title_en}"?`)) return;
                     try {
@@ -399,54 +408,54 @@ export const AdminEventsPage: React.FC = () => {
         }
       >
         <form id="admin-event-form" onSubmit={handleSave} className="space-y-4 text-xs">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Tytuł (EN) *' : 'Title (EN) *'}</span>
-              <input required value={form.title_en} onChange={(e) => setForm({ ...form, title_en: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Tytuł (EN) *' : 'Title (EN) *'}</span>
+              <input required value={form.title_en} onChange={(e) => setForm({ ...form, title_en: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Tytuł (PL)' : 'Title (PL)'}</span>
-              <input value={form.title_pl} onChange={(e) => setForm({ ...form, title_pl: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Tytuł (PL)' : 'Title (PL)'}</span>
+              <input value={form.title_pl} onChange={(e) => setForm({ ...form, title_pl: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Opis (EN) *' : 'Description (EN) *'}</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Opis (EN) *' : 'Description (EN) *'}</span>
               <textarea required rows={3} value={form.description_en} onChange={(e) => setForm({ ...form, description_en: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
             </label>
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Opis (PL)' : 'Description (PL)'}</span>
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Opis (PL)' : 'Description (PL)'}</span>
               <textarea rows={3} value={form.description_pl} onChange={(e) => setForm({ ...form, description_pl: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
             </label>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="space-y-1">
-              <span className="font-semibold text-slate-700 block">{isPl ? 'Kategoria' : 'Category'}</span>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+            <div className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight block">{isPl ? 'Kategoria' : 'Category'}</span>
               <CustomSelect
                 value={form.category}
                 searchable={false}
-                triggerClassName="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold"
+                triggerClassName="w-full h-[34px] px-3 rounded-lg border border-slate-200 bg-white font-semibold"
                 options={EVENT_CATEGORIES.map((c) => ({ value: c, label: translateEventCategory(c, lang) }))}
                 onChange={(v) => setForm({ ...form, category: v })}
               />
             </div>
-            <div className="space-y-1">
-              <span className="font-semibold text-slate-700 block">{isPl ? 'Dzielnica' : 'District'}</span>
+            <div className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight block">{isPl ? 'Dzielnica' : 'District'}</span>
               <CustomSelect
                 value={form.district}
-                triggerClassName="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold"
+                triggerClassName="w-full h-[34px] px-3 rounded-lg border border-slate-200 bg-white font-semibold"
                 options={districts.map((d) => ({ value: d.name, label: d.name }))}
                 onChange={(v) => setForm({ ...form, district: v })}
               />
             </div>
-            <div className="space-y-1">
-              <span className="font-semibold text-slate-700 block">Status</span>
+            <div className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight block">Status</span>
               <CustomSelect
                 value={form.status}
                 searchable={false}
-                triggerClassName="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold"
+                triggerClassName="w-full h-[34px] px-3 rounded-lg border border-slate-200 bg-white font-semibold"
                 options={[
                   { value: 'active', label: isPl ? 'Aktywne' : 'Active' },
                   { value: 'completed', label: isPl ? 'Zakończone' : 'Completed' },
@@ -457,33 +466,33 @@ export const AdminEventsPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Miejsce (Venue) *' : 'Venue *'}</span>
-              <input required value={form.venue} onChange={(e) => setForm({ ...form, venue: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Miejsce (Venue) *' : 'Venue *'}</span>
+              <input required value={form.venue} onChange={(e) => setForm({ ...form, venue: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Adres *' : 'Address *'}</span>
-              <input required value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Adres *' : 'Address *'}</span>
+              <input required value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Start' : 'Start At'}</span>
-              <input type="datetime-local" required value={form.start_at} onChange={(e) => setForm({ ...form, start_at: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 items-end">
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Start' : 'Start At'}</span>
+              <input type="datetime-local" required value={form.start_at} onChange={(e) => setForm({ ...form, start_at: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Koniec' : 'End At'}</span>
-              <input type="datetime-local" required value={form.end_at} onChange={(e) => setForm({ ...form, end_at: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Koniec' : 'End At'}</span>
+              <input type="datetime-local" required value={form.end_at} onChange={(e) => setForm({ ...form, end_at: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Limit miejsc' : 'Capacity'}</span>
-              <input type="number" min={5} max={500} value={form.capacity} onChange={(e) => setForm({ ...form, capacity: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Limit miejsc' : 'Capacity'}</span>
+              <input type="number" min={5} max={500} value={form.capacity} onChange={(e) => setForm({ ...form, capacity: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Cena (PLN)' : 'Price (PLN)'}</span>
-              <input type="number" min={0} value={form.price_pln} onChange={(e) => setForm({ ...form, price_pln: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Cena (PLN)' : 'Price (PLN)'}</span>
+              <input type="number" min={0} value={form.price_pln} onChange={(e) => setForm({ ...form, price_pln: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
           </div>
 

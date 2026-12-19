@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import type { CartItem, Currency, HandoverHub, Lang, MotionMode, SiteSettings, User, WarsawDistrict } from '../types';
+import type { CartItem, Currency, HandoverHub, Lang, PaymentConfig, SiteSettings, User, WarsawDistrict } from '../types';
 import { api } from '../lib/api';
 import { dict } from '../i18n/translations';
 
@@ -19,8 +19,6 @@ interface AppContextValue {
   t: (typeof dict)['en'];
   currency: Currency;
   setCurrency: (c: Currency) => void;
-  motionMode: MotionMode;
-  setMotionMode: (m: MotionMode) => void;
   cart: CartItem[];
   addToCart: (item: CartItem, openDrawer?: boolean) => void;
   removeFromCart: (listingId: number) => void;
@@ -31,6 +29,7 @@ interface AppContextValue {
   refreshUnread: () => Promise<void>;
   siteSettings: SiteSettings | null;
   stripeConfigured: boolean;
+  paymentConfig: PaymentConfig;
   districts: WarsawDistrict[];
   hubs: HandoverHub[];
   refreshSiteSettings: () => Promise<void>;
@@ -63,14 +62,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const saved = localStorage.getItem('nomady_currency');
     return saved === 'EUR' ? 'EUR' : 'PLN';
   });
-  const [motionMode, setMotionModeState] = useState<MotionMode>(() => {
-    const saved = localStorage.getItem('nomady_motion');
-    if (saved === 'lofi' || saved === 'hifi') return saved;
-    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-      return 'lofi';
-    }
-    return 'hifi';
-  });
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
       const raw = localStorage.getItem('nomady_cart');
@@ -83,6 +74,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [unreadCount, setUnreadCount] = useState(0);
   const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(null);
   const [stripeConfigured, setStripeConfigured] = useState(false);
+  const [paymentConfig, setPaymentConfig] = useState<PaymentConfig>({
+    stripeConfigured: false,
+    stripeMode: 'demo',
+    demoEscrowEnabled: true,
+    webhookConfigured: false,
+  });
   const [districts, setDistricts] = useState<WarsawDistrict[]>([]);
   const [hubs, setHubs] = useState<HandoverHub[]>([]);
   const [authModalOpen, setAuthModalOpenRaw] = useState(false);
@@ -143,21 +140,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.setItem('nomady_currency', c);
   };
 
-  const setMotionMode = (m: MotionMode) => {
-    setMotionModeState(m);
-    localStorage.setItem('nomady_motion', m);
-  };
-
   const refreshSiteSettings = useCallback(async () => {
     try {
       const data = await api<{
         settings: SiteSettings;
         districts: WarsawDistrict[];
         hubs: HandoverHub[];
-        payments?: { stripeConfigured?: boolean };
+        payments?: PaymentConfig;
       }>('/api/site-settings');
       setSiteSettings(data.settings);
       setStripeConfigured(Boolean(data.payments?.stripeConfigured));
+      if (data.payments) {
+        setPaymentConfig(data.payments);
+      }
       setDistricts(data.districts || []);
       setHubs(data.hubs || []);
     } catch {
@@ -183,8 +178,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const res = await api<{ user: User | null }>('/api/auth/me');
       if (res.user) {
         setUser(res.user);
-        const wl = await api<{ listingIds: number[] }>('/api/wishlists');
-        setWishlistIds(wl.listingIds || []);
+        try {
+          const wl = await api<{ listingIds: number[] }>('/api/wishlists');
+          setWishlistIds(wl.listingIds || []);
+        } catch {
+          setWishlistIds([]);
+        }
       } else {
         setUser(null);
         setWishlistIds([]);
@@ -201,6 +200,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     refreshSiteSettings();
     refreshMe();
   }, [refreshSiteSettings, refreshMe]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const gAuth = params.get('google_auth');
+    const gLinked = params.get('google_linked');
+    const gErr = params.get('google_error');
+    const path = window.location.pathname;
+    const onAuthPage = path === '/login' || path === '/register';
+
+    if (!gAuth && !gLinked && !(gErr && !onAuthPage)) return;
+
+    const isPl = (localStorage.getItem('nomady_lang') || lang) === 'pl';
+    if (gAuth === 'welcome') {
+      notify(
+        isPl
+          ? 'Witamy w Nomady! Konto Google zostało utworzone i zweryfikowane.'
+          : 'Welcome to Nomady! Your Google account is created and verified.'
+      );
+    } else if (gAuth === 'ok') {
+      notify(isPl ? 'Zalogowano przez Google!' : 'Signed in with Google!');
+    } else if (gLinked === '1') {
+      notify(isPl ? 'Konto Google zostało połączone.' : 'Google account connected.');
+    } else if (gErr && !onAuthPage) {
+      const errMap: Record<string, string> = {
+        cancelled: isPl ? 'Logowanie Google zostało anulowane.' : 'Google sign-in was cancelled.',
+        already_linked: isPl
+          ? 'To konto Google jest już połączone z innym kontem Nomady.'
+          : 'This Google account is already linked to another Nomady account.',
+        failed: isPl ? 'Nie udało się połączyć konta Google.' : 'Could not connect Google account.',
+      };
+      notify(errMap[gErr] || (isPl ? 'Błąd połączenia z Google.' : 'Google connection failed.'), 'err');
+    }
+
+    params.delete('google_auth');
+    params.delete('google_linked');
+    if (!onAuthPage) params.delete('google_error');
+    const nextSearch = params.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', nextUrl);
+  }, [lang, notify]);
 
   useEffect(() => {
     refreshUnread();
@@ -349,8 +389,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         t: dict[lang] as (typeof dict)['en'],
         currency,
         setCurrency,
-        motionMode,
-        setMotionMode,
         cart,
         addToCart,
         removeFromCart,
@@ -361,6 +399,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         refreshUnread,
         siteSettings,
         stripeConfigured,
+        paymentConfig,
         districts,
         hubs,
         refreshSiteSettings,
@@ -382,7 +421,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     >
       {children}
       {/* Toast Notification Stack */}
-      <div className="fixed bottom-[82px] md:bottom-6 left-4 right-4 sm:left-auto sm:right-4 z-[150] flex flex-col gap-2 pointer-events-none sm:max-w-sm">
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="false"
+        className="fixed bottom-[82px] md:bottom-6 left-4 right-4 sm:left-auto sm:right-4 z-[150] flex flex-col gap-2 pointer-events-none sm:max-w-sm"
+      >
         {toasts.map((toast) => (
           <div
             key={toast.id}

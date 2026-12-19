@@ -175,12 +175,33 @@ export const VerifyAccountModal: React.FC = () => {
         method: 'POST',
         body: JSON.stringify(payload),
       });
-      completeVerification(res.user);
-      notify(
-        lang === 'pl'
-          ? 'Konto zweryfikowane! Możesz teraz wystawiać, kupować i wynajmować.'
-          : 'Account verified! You can now list, sell, buy & rent in Warsaw.'
-      );
+      if (res.user.verified) {
+        completeVerification(res.user);
+        notify(
+          lang === 'pl'
+            ? 'Konto w pełni zweryfikowane (e-mail + telefon)! Możesz już wystawiać, kupować i wynajmować.'
+            : 'Account fully verified (email + phone)! You can now list, sell, buy & rent in Warsaw.'
+        );
+      } else {
+        const nextTab = !res.user.phone_verified ? 'sms' : 'email';
+        completeVerification(res.user);
+        setChannel(nextTab);
+        setCodeSent(false);
+        setDevCode(null);
+        setDigits(['', '', '', '', '', '']);
+        notify(
+          nextTab === 'sms'
+            ? lang === 'pl'
+              ? 'E-mail potwierdzony (1/2)! Teraz zweryfikuj numer telefonu SMS.'
+              : 'Email verified (1/2)! Now verify your mobile phone via SMS.'
+            : lang === 'pl'
+              ? 'Telefon potwierdzony (1/2)! Teraz zweryfikuj adres e-mail.'
+              : 'Phone verified (1/2)! Now verify your email address.',
+          'info'
+        );
+        // Re-open immediately on remaining required step
+        setTimeout(() => setVerifyModalOpen(true, undefined, nextTab), 60);
+      }
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -223,9 +244,22 @@ export const VerifyAccountModal: React.FC = () => {
             <p className="text-xs text-ink-secondary leading-relaxed">
               {verifyReason ||
                 (lang === 'pl'
-                  ? 'Ze względów bezpieczeństwa (Rozdział V Regulaminu) tylko zweryfikowani użytkownicy mogą publikować oferty i składać zamówienia. Potwierdź adres e-mail lub numer telefonu:'
-                  : 'For Warsaw community safety (Section V of Terms), verified accounts are required to publish listings or place orders. Confirm via Email or SMS code below:')}
+                  ? 'Ze względów bezpieczeństwa (Rozdział V Regulaminu) tylko w pełni zweryfikowani użytkownicy mogą publikować oferty i składać zamówienia. Potwierdź zarówno e-mail, jak i numer telefonu (SMS):'
+                  : 'For Warsaw community safety (Section V of Terms), both Email and Phone (SMS) verification are required to publish listings or place orders:')}
             </p>
+            <div className="flex items-center gap-2 pt-1 text-[11px] font-bold">
+              <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border ${user.email_verified ? 'bg-nomad-emerald/15 border-nomad-emerald/30 text-nomad-emerald' : 'bg-surface-muted border-surface-border text-ink-secondary'}`}>
+                <CheckCircle2 className="w-3 h-3" />
+                {lang === 'pl' ? '1. E-mail' : '1. Email'}
+              </span>
+              <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border ${user.phone_verified ? 'bg-nomad-emerald/15 border-nomad-emerald/30 text-nomad-emerald' : 'bg-surface-muted border-surface-border text-ink-secondary'}`}>
+                <CheckCircle2 className="w-3 h-3" />
+                {lang === 'pl' ? '2. SMS' : '2. SMS'}
+              </span>
+              <span className="ml-auto text-ink-muted font-mono">
+                {(user.email_verified ? 1 : 0) + (user.phone_verified ? 1 : 0)}/2
+              </span>
+            </div>
           </div>
 
           {/* Channel Switcher */}
@@ -375,7 +409,7 @@ export const VerifyAccountModal: React.FC = () => {
             >
               {verifying
                 ? '...'
-                : lang === 'pl' ? 'Potwierdź i odblokuj konto' : 'Verify & Unlock Buying / Selling'}
+                : lang === 'pl' ? 'Potwierdź kod weryfikacyjny' : 'Confirm Verification Code'}
             </button>
           </form>
         </div>

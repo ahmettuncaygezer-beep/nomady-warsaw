@@ -12,6 +12,7 @@ fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
 export const db = new DatabaseSync(DB_PATH);
 db.exec('PRAGMA journal_mode = WAL;');
+db.exec('PRAGMA busy_timeout = 5000;');
 db.exec('PRAGMA foreign_keys = ON;');
 
 export function initSchema() {
@@ -303,6 +304,26 @@ export function initSchema() {
       status TEXT NOT NULL DEFAULT 'open',
       created_at TEXT DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS escrow_ledger (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+      order_code TEXT NOT NULL,
+      event_type TEXT NOT NULL,
+      amount_pln REAL NOT NULL DEFAULT 0,
+      currency TEXT NOT NULL DEFAULT 'PLN',
+      provider TEXT NOT NULL DEFAULT 'nomady_demo_escrow',
+      provider_ref TEXT DEFAULT '',
+      actor_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      note TEXT DEFAULT '',
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS stripe_webhook_events (
+      event_id TEXT PRIMARY KEY,
+      event_type TEXT NOT NULL,
+      processed_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
   `);
 
   const hasColumn = (table, col) =>
@@ -360,10 +381,74 @@ export function initSchema() {
   if (!hasColumn('orders', 'idempotency_key')) {
     db.exec('ALTER TABLE orders ADD COLUMN idempotency_key TEXT;');
   }
+  if (!hasColumn('users', 'stripe_account_id')) {
+    db.exec("ALTER TABLE users ADD COLUMN stripe_account_id TEXT DEFAULT '';");
+  }
+  if (!hasColumn('users', 'stripe_onboarding_complete')) {
+    db.exec('ALTER TABLE users ADD COLUMN stripe_onboarding_complete INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!hasColumn('users', 'stripe_charges_enabled')) {
+    db.exec('ALTER TABLE users ADD COLUMN stripe_charges_enabled INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!hasColumn('users', 'stripe_payouts_enabled')) {
+    db.exec('ALTER TABLE users ADD COLUMN stripe_payouts_enabled INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!hasColumn('users', 'payout_iban_last4')) {
+    db.exec("ALTER TABLE users ADD COLUMN payout_iban_last4 TEXT DEFAULT '';");
+  }
+  if (!hasColumn('orders', 'delivery_fee_pln')) {
+    db.exec('ALTER TABLE orders ADD COLUMN delivery_fee_pln REAL NOT NULL DEFAULT 0;');
+  }
+  if (!hasColumn('orders', 'seller_payout_pln')) {
+    db.exec('ALTER TABLE orders ADD COLUMN seller_payout_pln REAL NOT NULL DEFAULT 0;');
+  }
+  if (!hasColumn('orders', 'payout_status')) {
+    db.exec("ALTER TABLE orders ADD COLUMN payout_status TEXT NOT NULL DEFAULT 'not_funded';");
+  }
+  if (!hasColumn('orders', 'stripe_checkout_session_id')) {
+    db.exec('ALTER TABLE orders ADD COLUMN stripe_checkout_session_id TEXT;');
+  }
+  if (!hasColumn('orders', 'stripe_payment_intent_id')) {
+    db.exec('ALTER TABLE orders ADD COLUMN stripe_payment_intent_id TEXT;');
+  }
+  if (!hasColumn('orders', 'stripe_charge_id')) {
+    db.exec('ALTER TABLE orders ADD COLUMN stripe_charge_id TEXT;');
+  }
+  if (!hasColumn('orders', 'stripe_transfer_id')) {
+    db.exec('ALTER TABLE orders ADD COLUMN stripe_transfer_id TEXT;');
+  }
+  if (!hasColumn('orders', 'stripe_refund_id')) {
+    db.exec('ALTER TABLE orders ADD COLUMN stripe_refund_id TEXT;');
+  }
+  if (!hasColumn('orders', 'transfer_group')) {
+    db.exec('ALTER TABLE orders ADD COLUMN transfer_group TEXT;');
+  }
+  if (!hasColumn('orders', 'paid_at')) {
+    db.exec('ALTER TABLE orders ADD COLUMN paid_at TEXT;');
+  }
+  if (!hasColumn('orders', 'handover_confirmed_at')) {
+    db.exec('ALTER TABLE orders ADD COLUMN handover_confirmed_at TEXT;');
+  }
+  if (!hasColumn('orders', 'released_at')) {
+    db.exec('ALTER TABLE orders ADD COLUMN released_at TEXT;');
+  }
+  if (!hasColumn('orders', 'refund_amount_pln')) {
+    db.exec('ALTER TABLE orders ADD COLUMN refund_amount_pln REAL NOT NULL DEFAULT 0;');
+  }
+  if (!hasColumn('orders', 'refunded_at')) {
+    db.exec('ALTER TABLE orders ADD COLUMN refunded_at TEXT;');
+  }
+  if (!hasColumn('orders', 'escrow_release_error')) {
+    db.exec("ALTER TABLE orders ADD COLUMN escrow_release_error TEXT DEFAULT '';");
+  }
   db.exec(
     'CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_idempotency ON orders(idempotency_key) WHERE idempotency_key IS NOT NULL;'
   );
   db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_id ON users(google_id) WHERE google_id IS NOT NULL AND google_id != '';
+    CREATE INDEX IF NOT EXISTS idx_orders_checkout_session ON orders (stripe_checkout_session_id);
+    CREATE INDEX IF NOT EXISTS idx_orders_payment_intent ON orders (stripe_payment_intent_id);
+    CREATE INDEX IF NOT EXISTS idx_escrow_ledger_order ON escrow_ledger (order_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_listings_browse ON listings (status, featured DESC, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_listings_seller ON listings (seller_id, status);
     CREATE INDEX IF NOT EXISTS idx_orders_buyer ON orders (buyer_id, created_at DESC);

@@ -6,31 +6,24 @@ export const NomadyLogo: React.FC<{ darkText?: boolean; compact?: boolean }> = (
 }) => {
   return (
     <span className="inline-flex items-center gap-2.5 select-none">
-      <svg
-        width="32"
-        height="32"
-        viewBox="0 0 64 64"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        className="shrink-0"
+      <span
+        className={`shrink-0 inline-flex items-center justify-center ${
+          darkText
+            ? 'w-9 h-9'
+            : 'w-9 h-9 rounded-xl bg-[#FAF9F6] p-1 shadow-sm ring-1 ring-white/15'
+        }`}
       >
-        <rect
-          width="64"
-          height="64"
-          rx="16"
-          fill={darkText ? '#13261E' : 'rgba(255,255,255,0.12)'}
-          stroke={darkText ? 'none' : 'rgba(255,255,255,0.22)'}
-          strokeWidth="2"
-        />
-        <path
-          d="M19 46V18L45 46V18"
-          stroke="#34B37E"
-          strokeWidth="5.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <circle cx="45" cy="14" r="3.5" fill="#C89B54" />
-      </svg>
+        <picture className="block w-full h-full">
+          <source srcSet="/media/brand/nomady-logo.webp" type="image/webp" />
+          <img
+            src="/media/brand/nomady-logo.png"
+            alt="Nomady Warsaw"
+            width={36}
+            height={36}
+            className="w-full h-full object-contain"
+          />
+        </picture>
+      </span>
       {!compact && (
         <span className="flex flex-col leading-none">
           <span

@@ -121,7 +121,7 @@ export const JournalPage: React.FC = () => {
               type="button"
               onClick={() => setCategory(cat)}
               className={`px-3.5 sm:px-4 py-2 rounded-full text-xs font-bold border shrink-0 transition ${
-                category === cat ? 'bg-ink-primary text-white border-ink-primary' : 'bg-white border-surface-border'
+                category === cat ? 'bg-nomad-green text-white border-nomad-green shadow-sm' : 'bg-white border-surface-border text-ink-secondary hover:border-nomad-green/40 hover:text-nomad-greenDark'
               }`}
             >
               {cat === 'all' ? t.home.modeAll : translateJournalCategory(cat, lang)}
@@ -132,11 +132,11 @@ export const JournalPage: React.FC = () => {
         {polls.map((poll) => {
           const totalVotes = poll.options.reduce((a, o) => a + o.votes, 0) || 1;
           return (
-            <div key={poll.id} className="p-5 sm:p-6 rounded-3xl bg-cinema-bg text-white space-y-4">
-              <div className="text-xs font-extrabold uppercase tracking-wider text-nomad-amber">
+            <div key={poll.id} className="p-5 sm:p-6 rounded-3xl bg-nomad-greenSoft border border-nomad-green/25 text-ink-primary shadow-sm space-y-4">
+              <div className="text-xs font-extrabold uppercase tracking-wider text-nomad-green">
                 {lang === 'pl' ? 'Ankieta czytelników' : 'Reader Poll'}
               </div>
-              <h2 className="font-display text-lg sm:text-xl font-bold">{pickLang(poll.question_en, poll.question_pl, lang)}</h2>
+              <h2 className="font-display text-lg sm:text-xl font-bold text-nomad-greenDark">{pickLang(poll.question_en, poll.question_pl, lang)}</h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {poll.options.map((opt) => {
                   const pct = Math.round((opt.votes / totalVotes) * 100);
@@ -146,12 +146,12 @@ export const JournalPage: React.FC = () => {
                       type="button"
                       disabled={poll.user_voted}
                       onClick={() => handlePollVote(poll.id, opt.id)}
-                      className="relative overflow-hidden text-left p-3.5 rounded-2xl border border-white/15 bg-white/5 hover:bg-white/10 transition disabled:cursor-default"
+                      className="relative overflow-hidden text-left p-3.5 rounded-2xl border border-nomad-green/20 bg-white/90 hover:bg-white hover:border-nomad-green/50 shadow-[0_1px_2px_rgba(22,82,59,0.04)] transition disabled:cursor-default"
                     >
-                      <div className="absolute inset-y-0 left-0 bg-nomad-green/35 transition-all" style={{ width: `${pct}%` }} />
+                      <div className="absolute inset-y-0 left-0 bg-nomad-green/20 transition-all" style={{ width: `${pct}%` }} />
                       <div className="relative flex items-center justify-between gap-2 text-xs font-bold">
-                        <span className="min-w-0 truncate">{pickLang(opt.label_en, opt.label_pl, lang)}</span>
-                        <span className="whitespace-nowrap shrink-0 tabular-nums">{pct}% ({opt.votes})</span>
+                        <span className="min-w-0 leading-snug text-ink-primary">{pickLang(opt.label_en, opt.label_pl, lang)}</span>
+                        <span className="whitespace-nowrap shrink-0 tabular-nums text-nomad-greenDark">{pct}% ({opt.votes})</span>
                       </div>
                     </button>
                   );
@@ -185,7 +185,7 @@ export const JournalPage: React.FC = () => {
                 setCategory('all');
                 setQ('');
               }}
-              className="px-5 py-2.5 rounded-full bg-ink-primary text-white text-xs font-bold"
+              className="px-5 py-2.5 rounded-full bg-nomad-green hover:bg-nomad-greenDark text-white text-xs font-bold transition"
             >
               {t.market.clearFilters}
             </button>
@@ -207,10 +207,10 @@ export const JournalPage: React.FC = () => {
                       <span className="text-nomad-green">{translateJournalCategory(art.category, lang)}</span>
                       <span className="text-ink-muted">{art.read_minutes} {t.journal.minRead}</span>
                     </div>
-                    <h2 className="font-serif-editorial text-2xl font-semibold leading-snug">
+                    <h2 className="font-serif-editorial text-2xl font-semibold leading-snug line-clamp-2 min-h-[3.75rem]">
                       {pickLang(art.title_en, art.title_pl, lang)}
                     </h2>
-                    <p className="text-sm text-ink-secondary line-clamp-3">
+                    <p className="text-sm text-ink-secondary line-clamp-3 min-h-[3.75rem]">
                       {pickLang(art.excerpt_en, art.excerpt_pl, lang)}
                     </p>
                   </div>
@@ -220,7 +220,7 @@ export const JournalPage: React.FC = () => {
                       type="button"
                       onClick={(e) => handleUpvote(e, art.id)}
                       className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold border ${
-                        art.voted ? 'bg-ink-primary text-white border-ink-primary' : 'bg-surface-bg border-surface-border'
+                        art.voted ? 'bg-nomad-greenSoft text-nomad-greenDark border-nomad-green' : 'bg-surface-bg border-surface-border hover:border-nomad-green/40'
                       }`}
                     >
                       <ThumbsUp className="w-3 h-3" /> {art.upvotes_count}

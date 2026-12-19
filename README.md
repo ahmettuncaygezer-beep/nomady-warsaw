@@ -26,9 +26,33 @@ PORT=3000
 NODE_ENV=production
 JWT_SECRET=your-long-random-secret
 GOOGLE_CLIENT_ID=your-google-oauth-web-client-id.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=your-google-oauth-client-secret
 SITE_URL=https://thenomady.com
 ```
-When `GOOGLE_CLIENT_ID` is omitted locally, Google Sign-In automatically runs in interactive Demo mode; setting `GOOGLE_CLIENT_ID` enables real Google ID token verification via `POST /api/auth/google`.
+Google Cloud Console setup (Web application OAuth client):
+- **Authorized JavaScript origins**: `https://thenomady.com` (and `http://localhost:3000` for local testing)
+- **Authorized redirect URIs**: `https://thenomady.com/api/auth/google/callback` (and `http://localhost:3000/api/auth/google/callback` locally, or override via `GOOGLE_REDIRECT_URI`)
+
+Behavior by configuration:
+- `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET`: full OAuth 2.0 Authorization Code + PKCE (`S256`) + `nonce` redirect flow (`/api/auth/google/start` -> `/api/auth/google/callback`) plus RODO completion (`/register?google_complete=1`) for first-time users and Dashboard account linking/unlinking.
+- `GOOGLE_CLIENT_ID` only: Google Identity Services (GSI) button verified via Google JWKS (`RS256`) on `POST /api/auth/google`.
+- Omitted locally (`NODE_ENV !== 'production'`): interactive Local Google Account Picker (Demo mode) to test existing sign-in, new sign-up + RODO consent, and account linking.
+
+## Stripe Escrow & Connect Setup (Platform-Held Funds)
+Nomady uses **Stripe Connect Express (Separate Charges & Transfers)** so buyer payments stay safely in Nomady's own Stripe platform balance until the buyer confirms item receipt, at which point the payout automatically transfers to the seller's connected Express account:
+1. Add your keys in `site/.env`:
+   - `STRIPE_SECRET_KEY=sk_test_...` (or `sk_live_...`)
+   - `STRIPE_PUBLISHABLE_KEY=pk_test_...`
+   - `STRIPE_WEBHOOK_SECRET=whsec_...`
+   - `STRIPE_CONNECT_COUNTRY=PL` (optional, defaults to `PL`)
+2. Configure a Stripe Webhook pointing to `https://your-domain.com/api/payments/webhook` subscribed to:
+   - `checkout.session.completed`
+   - `checkout.session.async_payment_succeeded`
+   - `checkout.session.expired`
+   - `checkout.session.async_payment_failed`
+   - `charge.refunded`
+   - `account.updated`
+3. When `STRIPE_SECRET_KEY` is omitted locally (`NODE_ENV !== 'production'`), the platform automatically runs in **Nomady Demo Escrow Mode** with full on-site hold, confirmation, deferred payout, refund, and ledger simulation.
 
 ## Deploying to `thenomady.com` (PM2)
 ```bash

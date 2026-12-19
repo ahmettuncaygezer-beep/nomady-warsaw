@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Eye, Search } from 'lucide-react';
+import { Eye, Lock, RotateCcw, Search, Send } from 'lucide-react';
 import { useAdmin } from '../AdminContext';
 import { api } from '../../lib/api';
 import { formatMoney, pickLang, translateOrderOrListingStatus } from '../../i18n/translations';
@@ -15,12 +15,21 @@ interface AdminOrder {
   rent_end?: string;
   quantity: number;
   unit_price_pln: number;
+  delivery_fee_pln?: number;
   deposit_pln: number;
   service_fee_pln: number;
   total_pln: number;
+  seller_payout_pln?: number;
   payment_method: string;
   payment_provider: string;
   payment_status: string;
+  payout_status?: string;
+  stripe_payment_intent_id?: string;
+  stripe_charge_id?: string;
+  stripe_transfer_id?: string;
+  stripe_refund_id?: string;
+  refund_amount_pln?: number;
+  escrow_release_error?: string;
   delivery_method: string;
   handover_spot: string;
   status: string;
@@ -32,6 +41,19 @@ interface AdminOrder {
   buyer_email?: string;
   seller_name: string;
   seller_email?: string;
+  seller_stripe_ready?: number | boolean;
+  seller_stripe_account_id?: string;
+}
+
+interface AdminLedgerEntry {
+  id: number;
+  event_type: string;
+  amount_pln: number;
+  currency: string;
+  provider: string;
+  provider_ref: string;
+  note: string;
+  created_at: string;
 }
 
 const PAGE_SIZE = 15;
@@ -52,6 +74,9 @@ export const AdminOrdersPage: React.FC = () => {
   const [editPayStatus, setEditPayStatus] = useState('');
   const [editSpot, setEditSpot] = useState('');
   const [saving, setSaving] = useState(false);
+  const [escrowBusy, setEscrowBusy] = useState(false);
+  const [ledger, setLedger] = useState<AdminLedgerEntry[]>([]);
+  const [ledgerLoading, setLedgerLoading] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -87,11 +112,78 @@ export const AdminOrdersPage: React.FC = () => {
 
   const paged = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
+  const loadLedger = async (orderId: number) => {
+    setLedgerLoading(true);
+    try {
+      const res = await api<{ entries: AdminLedgerEntry[] }>(`/api/admin/orders/${orderId}/ledger`);
+      setLedger(res.entries || []);
+    } catch {
+      setLedger([]);
+    } finally {
+      setLedgerLoading(false);
+    }
+  };
+
   const openInspector = (o: AdminOrder) => {
     setSelected(o);
     setEditStatus(o.status);
     setEditPayStatus(o.payment_status || 'pending');
     setEditSpot(o.handover_spot || '');
+    loadLedger(o.id);
+  };
+
+  const handleReleasePayout = async () => {
+    if (!selected) return;
+    setEscrowBusy(true);
+    try {
+      const res = await api<{ ok: boolean; status: string; transferId?: string; order: AdminOrder }>(
+        `/api/admin/orders/${selected.id}/release-payout`,
+        { method: 'POST', body: JSON.stringify({}) }
+      );
+      notify(
+        res.status === 'awaiting_seller_onboarding'
+          ? isPl
+            ? 'Sprzedawca nie połączył konta wypłat — oznaczono jako oczekujące.'
+            : 'Seller not onboarded yet — marked awaiting seller onboarding.'
+          : isPl
+            ? 'Środki zostały przekazane sprzedawcy!'
+            : 'Escrow payout released to seller!'
+      );
+      const updatedOrder = { ...selected, ...res.order };
+      setSelected(updatedOrder);
+      setEditStatus(updatedOrder.status);
+      setEditPayStatus(updatedOrder.payment_status);
+      await Promise.all([load(), refreshBadges(), loadLedger(selected.id)]);
+    } catch (err) {
+      notify((err as Error).message, 'err');
+    } finally {
+      setEscrowBusy(false);
+    }
+  };
+
+  const handleRefundBuyer = async () => {
+    if (!selected) return;
+    setEscrowBusy(true);
+    try {
+      const res = await api<{ ok: boolean; refundId?: string; refundAmountPln: number; order: AdminOrder }>(
+        `/api/admin/orders/${selected.id}/refund`,
+        { method: 'POST', body: JSON.stringify({ note: 'Admin escrow refund via Orders Inspector' }) }
+      );
+      notify(
+        isPl
+          ? `Zlecono zwrot ${formatMoney(res.refundAmountPln || 0, currency, eurRate)} dla kupującego.`
+          : `Refunded ${formatMoney(res.refundAmountPln || 0, currency, eurRate)} back to buyer.`
+      );
+      const updatedOrder = { ...selected, ...res.order };
+      setSelected(updatedOrder);
+      setEditStatus(updatedOrder.status);
+      setEditPayStatus(updatedOrder.payment_status);
+      await Promise.all([load(), refreshBadges(), loadLedger(selected.id)]);
+    } catch (err) {
+      notify((err as Error).message, 'err');
+    } finally {
+      setEscrowBusy(false);
+    }
   };
 
   const handleSaveOrder = async (e: React.FormEvent) => {
@@ -182,49 +274,79 @@ export const AdminOrdersPage: React.FC = () => {
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase text-slate-500">
               <tr>
-                <th className="p-3.5">{isPl ? 'Kod' : 'Code'}</th>
-                <th className="p-3.5">{isPl ? 'Przedmiot' : 'Item'}</th>
-                <th className="p-3.5">{isPl ? 'Kupujący → Sprzedawca' : 'Buyer → Seller'}</th>
-                <th className="p-3.5">{isPl ? 'Suma' : 'Total'}</th>
-                <th className="p-3.5">{isPl ? 'Płatność' : 'Payment'}</th>
-                <th className="p-3.5">Status</th>
-                <th className="p-3.5 text-right">{isPl ? 'Szczegóły' : 'Inspect'}</th>
+                <th className="p-3">{isPl ? 'Kod' : 'Code'}</th>
+                <th className="p-3">{isPl ? 'Przedmiot' : 'Item'}</th>
+                <th className="p-3">{isPl ? 'Kupujący → Sprzedawca' : 'Buyer → Seller'}</th>
+                <th className="p-3">{isPl ? 'Suma' : 'Total'}</th>
+                <th className="p-3">{isPl ? 'Płatność' : 'Payment'}</th>
+                <th className="p-3">Status</th>
+                <th className="p-3 text-right">{isPl ? 'Szczegóły' : 'Inspect'}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {paged.map((o) => (
                 <tr key={o.id} className="hover:bg-slate-50/70">
-                  <td className="p-3.5 font-mono font-bold text-slate-900">
+                  <td className="p-3 font-mono font-bold text-slate-900 whitespace-nowrap">
                     <div>{o.order_code}</div>
                     <div className="text-[10px] font-sans uppercase text-slate-400">{o.order_type}</div>
                   </td>
-                  <td className="p-3.5 max-w-[220px]">
+                  <td className="p-3 max-w-[190px]">
                     <div className="font-semibold text-slate-900 truncate">
                       {pickLang(o.title_en, o.title_pl || o.title_en, lang)}
                     </div>
                     <div className="text-[11px] text-slate-400 truncate">{o.handover_spot || o.listing_district}</div>
                   </td>
-                  <td className="p-3.5 text-slate-700">
-                    <div className="font-medium">{o.buyer_name} → {o.seller_name}</div>
+                  <td className="p-3 text-slate-700 max-w-[180px]">
+                    <div className="font-medium truncate">{o.buyer_name} → {o.seller_name}</div>
                     <div className="text-[11px] text-slate-400">{String(o.created_at).slice(0, 16)}</div>
                   </td>
-                  <td className="p-3.5 font-bold text-slate-900 whitespace-nowrap">
+                  <td className="p-3 font-bold text-slate-900 whitespace-nowrap">
                     {formatMoney(o.total_pln, currency, eurRate)}
                   </td>
-                  <td className="p-3.5">
-                    <StatusBadge status={o.payment_status || 'pending'} />
+                  <td className="p-3">
+                    <span className="inline-flex flex-col items-start gap-1">
+                      <StatusBadge
+                        status={o.payment_status || 'pending'}
+                        label={translateOrderOrListingStatus(o.payment_status || 'pending', lang)}
+                      />
+                      {o.payout_status &&
+                        !['cash_direct', 'not_funded'].includes(o.payout_status) &&
+                        !(o.payment_status === 'held_awaiting_seller_payout' && o.payout_status === 'awaiting_seller_onboarding') &&
+                        !(o.payment_status === 'released_to_seller' && o.payout_status === 'released') &&
+                        !(o.payment_status === 'cancelled' && o.payout_status === 'cancelled') &&
+                        !(o.payment_status === 'refunded' && o.payout_status === 'refunded') && (
+                        <StatusBadge
+                          status={o.payout_status}
+                          label={translateOrderOrListingStatus(o.payout_status, lang)}
+                        />
+                      )}
+                      {Number(o.seller_payout_pln || 0) > 0 && (
+                        <span className="text-[10px] text-slate-500 font-semibold whitespace-nowrap">
+                          {isPl ? 'Wypłata:' : 'Seller:'} {formatMoney(o.seller_payout_pln || 0, currency, eurRate)}
+                        </span>
+                      )}
+                    </span>
                   </td>
-                  <td className="p-3.5">
-                    <div className="w-36">
+                  <td className="p-3">
+                    <div className="w-32">
                       <CustomSelect
                         value={o.status}
                         searchable={false}
                         minMenuWidth={150}
                         triggerClassName="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 font-semibold text-xs bg-white"
-                        options={['pending', 'confirmed', 'active', 'completed', 'cancelled', 'disputed'].map((s) => ({
-                          value: s,
-                          label: translateOrderOrListingStatus(s, lang),
-                        }))}
+                        options={['pending', 'confirmed', 'active', 'completed', 'cancelled', 'disputed']
+                          .filter(
+                            (s) =>
+                              !(
+                                ['held_in_escrow', 'held_awaiting_seller_payout', 'disputed_held', 'partially_refunded', 'refund_required'].includes(
+                                  o.payment_status
+                                ) && (s === 'completed' || s === 'cancelled')
+                              ) || s === o.status
+                          )
+                          .map((s) => ({
+                            value: s,
+                            label: translateOrderOrListingStatus(s, lang),
+                          }))}
                         onChange={async (nextStatus) => {
                           try {
                             await api(`/api/admin/orders/${o.id}`, {
@@ -240,7 +362,7 @@ export const AdminOrdersPage: React.FC = () => {
                       />
                     </div>
                   </td>
-                  <td className="p-3.5 text-right">
+                  <td className="p-3 text-right whitespace-nowrap">
                     <button
                       type="button"
                       onClick={() => openInspector(o)}
@@ -277,10 +399,16 @@ export const AdminOrdersPage: React.FC = () => {
       >
         {selected && (
           <form id="admin-order-form" onSubmit={handleSaveOrder} className="space-y-4 text-xs">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
               <div>
                 <div className="text-slate-400">{isPl ? 'Cena jedn.' : 'Unit Price'}</div>
                 <div className="font-bold text-slate-900 mt-0.5">{formatMoney(selected.unit_price_pln, currency, eurRate)}</div>
+              </div>
+              <div>
+                <div className="text-slate-400">{isPl ? 'Wypłata sprz.' : 'Seller Payout'}</div>
+                <div className="font-bold text-emerald-700 mt-0.5">
+                  {formatMoney(selected.seller_payout_pln ?? (selected.unit_price_pln + (selected.delivery_fee_pln || 0)), currency, eurRate)}
+                </div>
               </div>
               <div>
                 <div className="text-slate-400">{isPl ? 'Kaucja' : 'Deposit'}</div>
@@ -302,13 +430,72 @@ export const AdminOrdersPage: React.FC = () => {
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <span className="font-semibold text-slate-700 block">{isPl ? 'Status zamówienia' : 'Order Status'}</span>
+            {/* Escrow Controls & Stripe Refs */}
+            <div className="p-3.5 rounded-xl border border-slate-200 bg-white space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-bold text-slate-800">
+                  <Lock className="w-3.5 h-3.5 text-[#1F6B4E]" />
+                  {isPl ? 'Zarządzanie Escrow i Wypłatą' : 'Escrow & Seller Payout Controls'}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <StatusBadge
+                    status={selected.payment_status || 'pending'}
+                    label={translateOrderOrListingStatus(selected.payment_status || 'pending', lang)}
+                  />
+                  {selected.payout_status && (
+                    <StatusBadge
+                      status={selected.payout_status}
+                      label={translateOrderOrListingStatus(selected.payout_status, lang)}
+                    />
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-slate-600 font-mono">
+                <div>{isPl ? 'Konto wypłat sprzedawcy:' : 'Seller Stripe Ready:'} <span className="font-sans font-bold text-slate-800">{selected.seller_stripe_ready ? (isPl ? 'Tak' : 'Yes') : (isPl ? 'Nie' : 'No')}</span></div>
+                {selected.stripe_payment_intent_id && <div className="truncate">{isPl ? 'Płatność:' : 'PI:'} {selected.stripe_payment_intent_id}</div>}
+                {selected.stripe_charge_id && <div className="truncate">{isPl ? 'Obciążenie:' : 'Charge:'} {selected.stripe_charge_id}</div>}
+                {selected.stripe_transfer_id && <div className="truncate text-emerald-700">{isPl ? 'Przelew:' : 'Transfer:'} {selected.stripe_transfer_id}</div>}
+                {selected.stripe_refund_id && <div className="truncate text-purple-700">{isPl ? 'Zwrot:' : 'Refund:'} {selected.stripe_refund_id} ({formatMoney(selected.refund_amount_pln || 0, currency, eurRate)})</div>}
+              </div>
+
+              {selected.escrow_release_error && (
+                <div className="p-2 rounded-lg bg-red-50 border border-red-200 text-red-700 text-[11px]">
+                  {selected.escrow_release_error}
+                </div>
+              )}
+
+              {['held_in_escrow', 'held_awaiting_seller_payout', 'disputed_held'].includes(selected.payment_status) && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={escrowBusy || selected.payout_status === 'released'}
+                    onClick={handleReleasePayout}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#1F6B4E] hover:bg-[#16523B] text-white font-bold text-xs disabled:opacity-50"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    {escrowBusy ? '...' : (isPl ? 'Wypłać środki sprzedawcy' : 'Release Payout to Seller')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={escrowBusy}
+                    onClick={handleRefundBuyer}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 font-bold text-xs disabled:opacity-50"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    {escrowBusy ? '...' : (isPl ? 'Zwróć całość kupującemu' : 'Refund Buyer')}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+              <div className="flex flex-col justify-between h-full gap-1">
+                <span className="font-semibold text-slate-700 leading-tight block">{isPl ? 'Status zamówienia' : 'Order Status'}</span>
                 <CustomSelect
                   value={editStatus}
                   searchable={false}
-                  triggerClassName="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold"
+                  triggerClassName="w-full h-[34px] px-3 rounded-lg border border-slate-200 bg-white font-semibold"
                   options={['pending', 'confirmed', 'active', 'completed', 'cancelled', 'disputed'].map((s) => ({
                     value: s,
                     label: translateOrderOrListingStatus(s, lang),
@@ -316,22 +503,40 @@ export const AdminOrdersPage: React.FC = () => {
                   onChange={setEditStatus}
                 />
               </div>
-              <div className="space-y-1">
-                <span className="font-semibold text-slate-700 block">{isPl ? 'Status płatności' : 'Payment Status'}</span>
+              <div className="flex flex-col justify-between h-full gap-1">
+                <span className="font-semibold text-slate-700 leading-tight block">{isPl ? 'Status płatności' : 'Payment Status'}</span>
                 <CustomSelect
                   value={editPayStatus}
                   searchable={false}
-                  triggerClassName="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold"
+                  triggerClassName="w-full h-[34px] px-3 rounded-lg border border-slate-200 bg-white font-semibold"
                   options={[
-                    { value: 'pending', label: 'pending' },
-                    { value: 'paid', label: 'paid' },
-                    { value: 'refunded', label: 'refunded' },
-                    { value: 'cancelled', label: 'cancelled' },
-                  ]}
+                    'awaiting_payment',
+                    'held_in_escrow',
+                    'held_awaiting_seller_payout',
+                    'released_to_seller',
+                    'disputed_held',
+                    'partially_refunded',
+                    'refund_required',
+                    'pay_on_handover',
+                    'pending',
+                    'paid',
+                    'refunded',
+                    'cancelled',
+                  ].map((s) => ({
+                    value: s,
+                    label: translateOrderOrListingStatus(s, lang),
+                  }))}
                   onChange={setEditPayStatus}
                 />
               </div>
             </div>
+            {['held_in_escrow', 'held_awaiting_seller_payout', 'disputed_held', 'partially_refunded', 'refund_required'].includes(selected.payment_status) && (
+              <div className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                {isPl
+                  ? 'Środki są w depozycie Escrow — aby zakończyć lub anulować, użyj przycisków „Wypłać” lub „Zwróć całość” powyżej.'
+                  : 'Funds are held in Escrow — use "Release Payout" or "Refund Buyer" above to finalize or cancel safely.'}
+              </div>
+            )}
 
             <label className="block space-y-1">
               <span className="font-semibold text-slate-700">{isPl ? 'Miejsce przekazania' : 'Handover Spot'}</span>
@@ -341,6 +546,33 @@ export const AdminOrdersPage: React.FC = () => {
                 className="w-full px-3 py-2 rounded-lg border border-slate-200"
               />
             </label>
+
+            {/* Escrow Audit Log */}
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+              <div className="font-bold text-[11px] uppercase tracking-wider text-slate-500">
+                {isPl ? 'Dziennik zdarzeń Escrow' : 'Escrow Audit Ledger'}
+              </div>
+              {ledgerLoading ? (
+                <div className="text-slate-400">...</div>
+              ) : ledger.length === 0 ? (
+                <div className="text-slate-400">{isPl ? 'Brak zdarzeń.' : 'No escrow ledger events recorded.'}</div>
+              ) : (
+                <div className="space-y-1 max-h-40 overflow-y-auto">
+                  {ledger.map((ev) => (
+                    <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 py-1 border-b border-slate-200/70 last:border-0">
+                      <div>
+                        <span className="font-bold text-slate-800">{ev.event_type}</span>
+                        {ev.note && <span className="text-slate-500 ml-1.5">{ev.note}</span>}
+                      </div>
+                      <span className="font-mono text-[10px] text-slate-500">
+                        {ev.amount_pln > 0 ? `${formatMoney(ev.amount_pln, currency, eurRate)} · ` : ''}
+                        {ev.provider_ref || ev.provider} · {String(ev.created_at).slice(0, 19)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </form>
         )}
       </AdminModal>

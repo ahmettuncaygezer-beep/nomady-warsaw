@@ -75,7 +75,10 @@ export const ListingCard: React.FC<ListingCardProps> = ({ listing, onHover, high
           loading="lazy"
           decoding="async"
           onError={(e) => {
-            e.currentTarget.src = '/media/products/prod_01.jpg';
+            if (!e.currentTarget.dataset.fb) {
+              e.currentTarget.dataset.fb = '1';
+              e.currentTarget.src = '/media/products/prod_01.jpg';
+            }
           }}
           className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
         />

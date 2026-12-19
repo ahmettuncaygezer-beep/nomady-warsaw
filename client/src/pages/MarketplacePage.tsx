@@ -220,6 +220,7 @@ export const MarketplacePage: React.FC = () => {
 
   return (
     <div className="pt-14 sm:pt-16 min-h-screen bg-surface-bg text-ink-primary mobile-bottom-pad">
+      <h1 className="sr-only">{t.market.title}</h1>
       {/* Sticky Airbnb-Style Search + Category & Filter Strip */}
       <div className="sticky top-14 sm:top-16 z-30 bg-white/95 backdrop-blur-md border-b border-surface-border">
         {/* Mobile Elevated Airbnb Search + Filters Pill (< md) */}
@@ -233,7 +234,7 @@ export const MarketplacePage: React.FC = () => {
               type="text"
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder={lang === 'pl' ? 'Szukaj: biurko, monitor, Mokotów...' : 'Search desks, bikes, Mokotów...'}
+              placeholder={lang === 'pl' ? 'Szukaj: biurko, rower...' : 'Search desks, bikes...'}
               className="flex-1 min-w-0 bg-transparent text-sm text-[#181614] placeholder:text-[#78716C] focus:outline-none"
             />
             {q && (
@@ -320,13 +321,13 @@ export const MarketplacePage: React.FC = () => {
         <div className="hidden md:block max-w-[1600px] mx-auto px-4 sm:px-6 py-3 space-y-3">
           {/* Compact Search Pill */}
           <form onSubmit={handleSearchSubmit} className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center bg-surface-muted rounded-full p-1">
+            <div className="flex items-center bg-surface-muted rounded-full p-1 h-10">
               {(['all', 'buy', 'rent'] as const).map((m) => (
                 <button
                   key={m}
                   type="button"
                   onClick={() => setMode(m)}
-                  className={`px-3 py-1.5 rounded-full text-xs font-bold transition ${
+                  className={`h-8 px-3 rounded-full text-xs font-bold inline-flex items-center justify-center whitespace-nowrap transition ${
                     mode === m ? 'bg-ink-primary text-white shadow-sm' : 'text-ink-secondary hover:text-ink-primary'
                   }`}
                 >
@@ -335,7 +336,7 @@ export const MarketplacePage: React.FC = () => {
               ))}
             </div>
 
-            <div className="flex-1 min-w-[200px] flex items-center gap-2 px-3.5 py-2 rounded-full border border-surface-border bg-surface-bg">
+            <div className="flex-1 min-w-[200px] h-10 flex items-center gap-2 px-3.5 rounded-full border border-surface-border bg-surface-bg">
               <Search className="w-4 h-4 text-ink-muted shrink-0" />
               <input
                 type="text"
@@ -346,14 +347,14 @@ export const MarketplacePage: React.FC = () => {
               />
             </div>
 
-            <div className="w-44 shrink-0">
+            <div className="w-52 shrink-0">
               <CustomSelect
                 value={district}
                 onChange={setDistrict}
                 ariaLabel={t.home.allDistricts}
                 searchPlaceholder={lang === 'pl' ? 'Szukaj dzielnicy...' : 'Search district...'}
                 minMenuWidth={240}
-                triggerClassName="w-full px-3.5 py-2 rounded-full border border-surface-border bg-white text-xs font-bold text-ink-primary hover:border-ink-primary/30"
+                triggerClassName="w-full h-10 px-3.5 rounded-full border border-surface-border bg-white text-xs font-bold text-ink-primary hover:border-ink-primary/30"
                 options={[
                   { value: 'all', label: t.home.allDistricts },
                   ...districts.map((d) => ({
@@ -367,20 +368,20 @@ export const MarketplacePage: React.FC = () => {
 
             <button
               type="submit"
-              className="px-4 py-2 rounded-full bg-nomad-green hover:bg-nomad-greenDark text-white text-xs font-bold transition"
+              className="h-10 px-5 rounded-full bg-nomad-green hover:bg-nomad-greenDark text-white text-xs font-bold inline-flex items-center justify-center whitespace-nowrap transition"
             >
               {t.home.searchBtn}
             </button>
           </form>
 
           {/* Category Icons & Quick Filter Chips */}
-          <div className="flex items-center gap-3 overflow-x-auto no-scrollbar pb-1">
+          <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar pb-1">
             <button
               type="button"
               onClick={() => setFiltersModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-ink-primary/20 bg-white hover:bg-surface-muted text-xs font-bold shrink-0"
+              className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-full border border-ink-primary/20 bg-white hover:bg-surface-muted text-xs font-bold shrink-0"
             >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
               {t.market.filters}
             </button>
 
@@ -394,13 +395,13 @@ export const MarketplacePage: React.FC = () => {
                   key={cat.id}
                   type="button"
                   onClick={() => setCategory(cat.id)}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold border shrink-0 transition ${
+                  className={`h-9 inline-flex items-center gap-1.5 px-3.5 rounded-full text-xs font-semibold border shrink-0 transition ${
                     active
                       ? 'bg-ink-primary text-white border-ink-primary'
                       : 'bg-white text-ink-secondary border-surface-border hover:border-ink-primary/40'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
                   {lang === 'pl' ? cat.labelPl : cat.labelEn}
                 </button>
               );
@@ -409,11 +410,11 @@ export const MarketplacePage: React.FC = () => {
             <button
               type="button"
               onClick={() => setFitsInMetro((v) => !v)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border shrink-0 transition ${
+              className={`h-9 inline-flex items-center gap-1.5 px-3.5 rounded-full text-xs font-semibold border shrink-0 transition ${
                 fitsInMetro ? 'bg-nomad-emerald text-white border-nomad-emerald' : 'bg-white text-ink-secondary border-surface-border'
               }`}
             >
-              <TrainFront className="w-3.5 h-3.5" />
+              <TrainFront className="w-3.5 h-3.5 shrink-0" />
               {t.market.fitsMetro}
             </button>
           </div>
@@ -421,7 +422,7 @@ export const MarketplacePage: React.FC = () => {
       </div>
 
       {/* Main Split View: 50% Scrollable 2-Col Listings + 50% Sticky Interactive Map */}
-      <div className="max-w-[1600px] mx-auto px-3.5 sm:px-6 py-4 sm:py-6">
+      <div className="max-w-[1600px] mx-auto px-3.5 sm:px-6 pt-4 pb-20 md:py-6">
         <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 mb-4 sm:mb-5">
           <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap">
             <span className="text-xs sm:text-sm font-bold">
@@ -564,7 +565,7 @@ export const MarketplacePage: React.FC = () => {
         type="button"
         onClick={() => setMobileShowMap((v) => !v)}
         aria-label={mobileShowMap ? t.market.showList : t.market.showMap}
-        className="md:hidden fixed bottom-[calc(82px+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-full bg-[#181614] text-white text-xs font-bold shadow-[0_8px_24px_rgba(24,22,20,0.28)] inline-flex items-center gap-1.5 active:scale-95 transition"
+        className="md:hidden fixed bottom-[calc(86px+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-full bg-[#181614] text-white text-xs font-bold shadow-[0_8px_24px_rgba(24,22,20,0.28)] inline-flex items-center gap-1.5 active:scale-95 transition"
       >
         {mobileShowMap ? <List className="w-3.5 h-3.5" /> : <MapIcon className="w-3.5 h-3.5" />}
         <span>{mobileShowMap ? t.market.showList : t.market.showMap}</span>
@@ -644,7 +645,7 @@ export const MarketplacePage: React.FC = () => {
                     {t.market.condition}
                   </label>
                   <div className="flex flex-wrap gap-2">
-                    {['all', 'Like New', 'Excellent', 'Very Good', 'Good'].map((c) => (
+                    {['all', 'Like New', 'Excellent', 'Very Good', 'Good', 'Fair'].map((c) => (
                       <button
                         key={c}
                         type="button"

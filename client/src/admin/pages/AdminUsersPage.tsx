@@ -197,7 +197,7 @@ export const AdminUsersPage: React.FC = () => {
             className="w-full pl-8 pr-3 py-2 rounded-lg border border-slate-200 text-xs focus:outline-none focus:border-slate-400"
           />
         </div>
-        <div className="w-32">
+        <div className="w-40">
           <CustomSelect
             value={roleFilter}
             searchable={false}
@@ -211,7 +211,7 @@ export const AdminUsersPage: React.FC = () => {
             onChange={(v) => { setRoleFilter(v); setPage(1); }}
           />
         </div>
-        <div className="w-36">
+        <div className="w-44">
           <CustomSelect
             value={statusFilter}
             searchable={false}
@@ -225,7 +225,7 @@ export const AdminUsersPage: React.FC = () => {
             onChange={(v) => { setStatusFilter(v); setPage(1); }}
           />
         </div>
-        <div className="w-40">
+        <div className="w-44">
           <CustomSelect
             value={verifiedFilter}
             searchable={false}
@@ -269,7 +269,7 @@ export const AdminUsersPage: React.FC = () => {
                         <UserAvatar src={u.avatar_url} name={u.name} sizeClass="w-8 h-8 text-[11px]" />
                         <div className="min-w-0">
                           <div className="font-bold text-slate-900 truncate">
-                            {u.name} {isSelf && <span className="text-[10px] text-[#1F6B4E]">(You)</span>}
+                            {u.name} {isSelf && <span className="text-[10px] text-[#1F6B4E]">{isPl ? '(Ty)' : '(You)'}</span>}
                           </div>
                           <div className="text-[11px] text-slate-400 truncate">{u.email}</div>
                         </div>
@@ -278,7 +278,7 @@ export const AdminUsersPage: React.FC = () => {
                     <td className="p-3.5">
                       <div className="font-medium text-slate-800">{u.current_district}</div>
                       {u.location_shared ? (
-                        <span className="text-[10px] font-bold text-emerald-700">● Live Pin</span>
+                        <span className="text-[10px] font-bold text-emerald-700">{isPl ? '● Na żywo' : '● Live Pin'}</span>
                       ) : (
                         <span className="text-[10px] text-slate-400">{u.home_city}</span>
                       )}
@@ -405,27 +405,27 @@ export const AdminUsersPage: React.FC = () => {
         }
       >
         <form id="admin-user-create-form" onSubmit={handleCreateUser} className="space-y-3.5 text-xs">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Imię i nazwisko *' : 'Full Name *'}</span>
-              <input required value={createForm.name} onChange={(e) => setCreateForm({ ...createForm, name: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Imię i nazwisko *' : 'Full Name *'}</span>
+              <input required value={createForm.name} onChange={(e) => setCreateForm({ ...createForm, name: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">Email *</span>
-              <input type="email" required value={createForm.email} onChange={(e) => setCreateForm({ ...createForm, email: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">Email *</span>
+              <input type="email" required value={createForm.email} onChange={(e) => setCreateForm({ ...createForm, email: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Hasło (min 8, litera+cyfra) *' : 'Password (8+, letter+digit) *'}</span>
-              <input type="password" required value={createForm.password} onChange={(e) => setCreateForm({ ...createForm, password: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Hasło (min 8, litera+cyfra) *' : 'Password (8+, letter+digit) *'}</span>
+              <input type="password" required value={createForm.password} onChange={(e) => setCreateForm({ ...createForm, password: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
-            <div className="space-y-1">
-              <span className="font-semibold text-slate-700 block">{isPl ? 'Rola' : 'Role'}</span>
+            <div className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight block">{isPl ? 'Rola' : 'Role'}</span>
               <CustomSelect
                 value={createForm.role}
                 searchable={false}
-                triggerClassName="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold"
+                triggerClassName="w-full h-[34px] px-3 rounded-lg border border-slate-200 bg-white font-semibold"
                 options={[
                   { value: 'user', label: isPl ? 'Użytkownik' : 'User' },
                   { value: 'admin', label: 'Admin' },
@@ -433,11 +433,11 @@ export const AdminUsersPage: React.FC = () => {
                 onChange={(v) => setCreateForm({ ...createForm, role: v })}
               />
             </div>
-            <div className="space-y-1">
-              <span className="font-semibold text-slate-700 block">{isPl ? 'Dzielnica' : 'District'}</span>
+            <div className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight block">{isPl ? 'Dzielnica' : 'District'}</span>
               <CustomSelect
                 value={createForm.current_district}
-                triggerClassName="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold"
+                triggerClassName="w-full h-[34px] px-3 rounded-lg border border-slate-200 bg-white font-semibold"
                 options={districts.map((d) => ({ value: d.name, label: d.name }))}
                 onChange={(v) => setCreateForm({ ...createForm, current_district: v })}
               />
@@ -489,42 +489,42 @@ export const AdminUsersPage: React.FC = () => {
       >
         {editing && (
           <form id="admin-user-edit-form" onSubmit={handleSaveUser} className="space-y-4 text-xs">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="block space-y-1">
-                <span className="font-semibold text-slate-700">{isPl ? 'Imię i nazwisko' : 'Full Name'}</span>
-                <input required value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+              <label className="flex flex-col justify-between h-full gap-1">
+                <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Imię i nazwisko' : 'Full Name'}</span>
+                <input required value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
               </label>
-              <label className="block space-y-1">
-                <span className="font-semibold text-slate-700">Email</span>
-                <input type="email" required value={editForm.email} onChange={(e) => setEditForm({ ...editForm, email: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+              <label className="flex flex-col justify-between h-full gap-1">
+                <span className="font-semibold text-slate-700 leading-tight">Email</span>
+                <input type="email" required value={editForm.email} onChange={(e) => setEditForm({ ...editForm, email: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
               </label>
-              <label className="block space-y-1">
-                <span className="font-semibold text-slate-700">{isPl ? 'Miasto pochodzenia' : 'Home City'}</span>
-                <input value={editForm.home_city} onChange={(e) => setEditForm({ ...editForm, home_city: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+              <label className="flex flex-col justify-between h-full gap-1">
+                <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Miasto pochodzenia' : 'Home City'}</span>
+                <input value={editForm.home_city} onChange={(e) => setEditForm({ ...editForm, home_city: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
               </label>
-              <label className="block space-y-1">
-                <span className="font-semibold text-slate-700">{isPl ? 'Telefon' : 'Phone'}</span>
-                <input value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+              <label className="flex flex-col justify-between h-full gap-1">
+                <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Telefon' : 'Phone'}</span>
+                <input value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
               </label>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="space-y-1">
-                <span className="font-semibold text-slate-700 block">{isPl ? 'Dzielnica' : 'District'}</span>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+              <div className="flex flex-col justify-between h-full gap-1">
+                <span className="font-semibold text-slate-700 leading-tight block">{isPl ? 'Dzielnica' : 'District'}</span>
                 <CustomSelect
                   value={editForm.current_district}
-                  triggerClassName="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold"
+                  triggerClassName="w-full h-[34px] px-3 rounded-lg border border-slate-200 bg-white font-semibold"
                   options={districts.map((d) => ({ value: d.name, label: d.name }))}
                   onChange={(v) => setEditForm({ ...editForm, current_district: v })}
                 />
               </div>
-              <div className="space-y-1">
-                <span className="font-semibold text-slate-700 block">{isPl ? 'Rola' : 'Role'}</span>
+              <div className="flex flex-col justify-between h-full gap-1">
+                <span className="font-semibold text-slate-700 leading-tight block">{isPl ? 'Rola' : 'Role'}</span>
                 <CustomSelect
                   value={editForm.role}
                   disabled={editing.id === admin?.id}
                   searchable={false}
-                  triggerClassName="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold"
+                  triggerClassName="w-full h-[34px] px-3 rounded-lg border border-slate-200 bg-white font-semibold"
                   options={[
                     { value: 'user', label: isPl ? 'Użytkownik' : 'User' },
                     { value: 'admin', label: 'Admin' },
@@ -532,13 +532,13 @@ export const AdminUsersPage: React.FC = () => {
                   onChange={(v) => setEditForm({ ...editForm, role: v })}
                 />
               </div>
-              <div className="space-y-1">
-                <span className="font-semibold text-slate-700 block">Status</span>
+              <div className="flex flex-col justify-between h-full gap-1">
+                <span className="font-semibold text-slate-700 leading-tight block">Status</span>
                 <CustomSelect
                   value={editForm.status}
                   disabled={editing.id === admin?.id}
                   searchable={false}
-                  triggerClassName="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold"
+                  triggerClassName="w-full h-[34px] px-3 rounded-lg border border-slate-200 bg-white font-semibold"
                   options={[
                     { value: 'active', label: isPl ? 'Aktywny' : 'Active' },
                     { value: 'suspended', label: isPl ? 'Zawieszony' : 'Suspended' },

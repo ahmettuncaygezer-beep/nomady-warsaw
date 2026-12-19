@@ -254,7 +254,14 @@ export const AdminJournalPage: React.FC = () => {
                     {translateJournalCategory(a.category, lang)} · {a.district} · {a.read_minutes} min · {a.author_name}
                   </div>
                   <div className="text-[11px] text-slate-400">
-                    {a.upvotes_count} {isPl ? 'głosów' : 'upvotes'} · {a.comments_count ?? 0} {isPl ? 'komentarzy' : 'comments'}
+                    {a.upvotes_count}{' '}
+                    {isPl
+                      ? a.upvotes_count === 1 ? 'głos' : 'głosów'
+                      : a.upvotes_count === 1 ? 'upvote' : 'upvotes'}{' '}
+                    · {a.comments_count ?? 0}{' '}
+                    {isPl
+                      ? (a.comments_count ?? 0) === 1 ? 'komentarz' : 'komentarzy'
+                      : (a.comments_count ?? 0) === 1 ? 'comment' : 'comments'}
                   </div>
                 </div>
               </div>
@@ -367,65 +374,65 @@ export const AdminJournalPage: React.FC = () => {
         }
       >
         <form id="admin-journal-form" onSubmit={handleSave} className="space-y-4 text-xs">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Tytuł (EN) *' : 'Title (EN) *'}</span>
-              <input required value={form.title_en} onChange={(e) => setForm({ ...form, title_en: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Tytuł (EN) *' : 'Title (EN) *'}</span>
+              <input required value={form.title_en} onChange={(e) => setForm({ ...form, title_en: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Tytuł (PL)' : 'Title (PL)'}</span>
-              <input value={form.title_pl} onChange={(e) => setForm({ ...form, title_pl: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
-            </label>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Zajawka (EN) *' : 'Excerpt (EN) *'}</span>
-              <input required value={form.excerpt_en} onChange={(e) => setForm({ ...form, excerpt_en: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
-            </label>
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Zajawka (PL)' : 'Excerpt (PL)'}</span>
-              <input value={form.excerpt_pl} onChange={(e) => setForm({ ...form, excerpt_pl: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Tytuł (PL)' : 'Title (PL)'}</span>
+              <input value={form.title_pl} onChange={(e) => setForm({ ...form, title_pl: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="space-y-1">
-              <span className="font-semibold text-slate-700 block">{isPl ? 'Kategoria' : 'Category'}</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Zajawka (EN) *' : 'Excerpt (EN) *'}</span>
+              <input required value={form.excerpt_en} onChange={(e) => setForm({ ...form, excerpt_en: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
+            </label>
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Zajawka (PL)' : 'Excerpt (PL)'}</span>
+              <input value={form.excerpt_pl} onChange={(e) => setForm({ ...form, excerpt_pl: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
+            </label>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 items-end">
+            <div className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight block">{isPl ? 'Kategoria' : 'Category'}</span>
               <CustomSelect
                 value={form.category}
                 searchable={false}
-                triggerClassName="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold"
+                triggerClassName="w-full h-[34px] px-3 rounded-lg border border-slate-200 bg-white font-semibold"
                 options={JOURNAL_CATEGORIES.map((c) => ({ value: c, label: translateJournalCategory(c, lang) }))}
                 onChange={(v) => setForm({ ...form, category: v })}
               />
             </div>
-            <div className="space-y-1">
-              <span className="font-semibold text-slate-700 block">{isPl ? 'Dzielnica' : 'District'}</span>
+            <div className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight block">{isPl ? 'Dzielnica' : 'District'}</span>
               <CustomSelect
                 value={form.district}
-                triggerClassName="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold"
+                triggerClassName="w-full h-[34px] px-3 rounded-lg border border-slate-200 bg-white font-semibold"
                 options={districts.map((d) => ({ value: d.name, label: d.name }))}
                 onChange={(v) => setForm({ ...form, district: v })}
               />
             </div>
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Autor' : 'Author'}</span>
-              <input value={form.author_name} onChange={(e) => setForm({ ...form, author_name: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Autor' : 'Author'}</span>
+              <input value={form.author_name} onChange={(e) => setForm({ ...form, author_name: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Czas czytania (min)' : 'Read Minutes'}</span>
-              <input type="number" min={1} max={60} value={form.read_minutes} onChange={(e) => setForm({ ...form, read_minutes: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Czas czytania (min)' : 'Read Minutes'}</span>
+              <input type="number" min={1} max={60} value={form.read_minutes} onChange={(e) => setForm({ ...form, read_minutes: e.target.value })} className="w-full h-[34px] px-3 rounded-lg border border-slate-200" />
             </label>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Treść (EN) *' : 'Body (EN) *'}</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Treść (EN) *' : 'Body (EN) *'}</span>
               <textarea required rows={6} value={form.body_en} onChange={(e) => setForm({ ...form, body_en: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200 font-mono text-[11px]" />
             </label>
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">{isPl ? 'Treść (PL)' : 'Body (PL)'}</span>
+            <label className="flex flex-col justify-between h-full gap-1">
+              <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Treść (PL)' : 'Body (PL)'}</span>
               <textarea rows={6} value={form.body_pl} onChange={(e) => setForm({ ...form, body_pl: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200 font-mono text-[11px]" />
             </label>
           </div>

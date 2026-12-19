@@ -118,14 +118,21 @@ export const AdminOverviewPage: React.FC = () => {
         }
       />
 
-      {/* 8 KPI Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
+      {/* 9 KPI Cards */}
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-3.5">
         <StatCard
           label={isPl ? 'Wolumen GMV' : 'GMV Total'}
           value={formatMoney(k.gmvTotal || 0, currency, eurRate)}
-          hint={`${k.totalOrders || 0} ${isPl ? 'zamówień' : 'orders'}`}
+          hint={`${k.totalOrders || 0} ${isPl ? 'zamówień' : 'orders'} · ${isPl ? 'Escrow' : 'Escrow'}: ${formatMoney(k.escrowHeldPln || 0, currency, eurRate)} (${k.escrowHeldCount || 0})`}
           icon={TrendingUp}
           accent="green"
+        />
+        <StatCard
+          label={isPl ? 'Środki w Escrow' : 'Escrow & Payouts'}
+          value={formatMoney(k.escrowHeldPln || 0, currency, eurRate)}
+          hint={`${isPl ? 'Wypłacono' : 'Released'}: ${formatMoney(k.payoutsReleasedPln || 0, currency, eurRate)}${(k.awaitingOnboardingPln || 0) > 0 ? ` · ${isPl ? 'Czeka' : 'Wait'}: ${formatMoney(k.awaitingOnboardingPln || 0, currency, eurRate)}` : ''}`}
+          icon={Package}
+          accent="emerald"
         />
         <StatCard
           label={isPl ? 'Aktywne oferty' : 'Active Listings'}

@@ -1,6 +1,6 @@
 import express from 'express';
 import { db } from '../db.mjs';
-import { optionalAuth, requireAuth, requireAdmin } from '../auth.mjs';
+import { optionalAuth, requireAuth, requireAdminSession } from '../auth.mjs';
 import { clipText, isSafeMediaUrl } from '../security.mjs';
 import { enforceTextSafety } from '../moderation.mjs';
 
@@ -49,7 +49,7 @@ router.get('/:slug', optionalAuth, (req, res) => {
 });
 
 router.post('/:slug/comments', requireAuth, (req, res) => {
-  const article = db.prepare('SELECT * FROM articles WHERE slug = ?').get(req.params.slug);
+  const article = db.prepare('SELECT * FROM articles WHERE slug = ? AND published = 1').get(req.params.slug);
   if (!article) return res.status(404).json({ error: 'Article not found.' });
   const content = clipText(req.body?.content || '', 1500);
   if (!content) return res.status(400).json({ error: 'Comment content required.' });
@@ -71,7 +71,7 @@ router.post('/:slug/comments', requireAuth, (req, res) => {
   res.status(201).json({ comment: created });
 });
 
-router.post('/', requireAdmin, (req, res) => {
+router.post('/', requireAdminSession, (req, res) => {
   const b = req.body || {};
   const title_en = clipText(b.title_en || '', 180);
   if (!title_en) {
@@ -100,8 +100,8 @@ router.post('/', requireAdmin, (req, res) => {
     clipText(b.category || 'Districts', 60),
     clipText(b.district || 'Śródmieście', 60),
     coverImage,
-    clipText(b.author_name || req.user.name, 80),
-    Number(b.read_minutes) || 5,
+    clipText(b.author_name || req.admin.name, 80),
+    Math.min(60, Math.max(1, Math.round(Number(b.read_minutes) || 5))),
     b.featured ? 1 : 0,
     b.published !== false ? 1 : 0
   );

@@ -5,10 +5,22 @@ import { requireAuth, requireVerified } from '../auth.mjs';
 import { DEFAULT_SITE_SETTINGS } from '../constants.mjs';
 import { enforceTextSafety } from '../moderation.mjs';
 import { clipText } from '../security.mjs';
+import {
+  createEscrowCheckoutSession,
+  datesOverlapUtc,
+  getPaymentConfig,
+  isValidIsoDate,
+  parseUtcDateMs,
+  recordLedgerEvent,
+  refundEscrowOrder,
+  releaseOrderPayoutToSeller,
+  safeRelistBuyListingIfUnused,
+  warsawTodayIso,
+} from '../payments.mjs';
 
 const router = express.Router();
 
-const ALLOWED_PAYMENT_METHODS = ['blik_escrow', 'card_escrow', 'cash_escrow'];
+const ALLOWED_PAYMENT_METHODS = ['blik_escrow', 'card_escrow'];
 const ALLOWED_DELIVERY_METHODS = ['handover_hub', 'district_meetup', 'courier_warsaw'];
 const ALLOWED_TYPES_BY_MODE = {
   buy: ['buy'],
@@ -17,9 +29,9 @@ const ALLOWED_TYPES_BY_MODE = {
 };
 
 export function computeRentalPrice(listing, startStr, endStr) {
-  const start = new Date(startStr);
-  const end = new Date(endStr);
-  const diffDays = Math.max(1, Math.ceil((end - start) / (1000 * 60 * 60 * 24)));
+  const startMs = parseUtcDateMs(startStr);
+  const endMs = parseUtcDateMs(endStr);
+  const diffDays = Math.max(1, Math.round((endMs - startMs) / (1000 * 60 * 60 * 24)));
   const daily = Math.max(1, Number(listing.rent_daily_pln) || Math.max(12, Math.round(listing.price_pln * 0.04)));
   const rawWeekly = Number(listing.rent_weekly_pln) || Math.round(daily * 5);
   const rawMonthly = Number(listing.rent_monthly_pln) || Math.round(daily * 14);
@@ -42,7 +54,7 @@ export function computeRentalPrice(listing, startStr, endStr) {
 }
 
 function datesOverlap(aStart, aEnd, bStart, bEnd) {
-  return new Date(aStart) < new Date(bEnd) && new Date(bStart) < new Date(aEnd);
+  return datesOverlapUtc(aStart, aEnd, bStart, bEnd);
 }
 
 function generateOrderCode() {
@@ -78,15 +90,17 @@ function ensureListingConversation(buyerId, sellerId, listingId, messageText) {
   );
 }
 
-router.post('/', requireVerified, (req, res) => {
+router.post('/', requireVerified, async (req, res) => {
   let txOpen = false;
   try {
     const {
       items,
-      payment_method = 'blik_escrow',
+      payment_method = 'card_escrow',
       delivery_method = 'handover_hub',
       handover_spot,
       idempotency_key: bodyKey,
+      initiate_checkout = false,
+      origin,
     } = req.body || {};
 
     const cleanPayMethod = ALLOWED_PAYMENT_METHODS.includes(payment_method) ? payment_method : null;
@@ -124,7 +138,24 @@ router.post('/', requireVerified, (req, res) => {
         )
         .all(req.user.id, scopedBase, `${escapedBase}::%`);
       if (existing.length > 0) {
-        return res.status(200).json({ orders: existing, idempotent: true });
+        let checkout = null;
+        if (initiate_checkout) {
+          const unpaidOnline = existing.filter(
+            (o) =>
+              o.payment_method !== 'cash_escrow' &&
+              ['pending', 'confirmed'].includes(o.status) &&
+              ['awaiting_payment', 'pending'].includes(o.payment_status)
+          );
+          if (unpaidOnline.length > 0) {
+            checkout = await createEscrowCheckoutSession({
+              orders: unpaidOnline,
+              buyer: req.user,
+              originUrl: req.get('origin') || origin,
+              paymentMethod: unpaidOnline[0].payment_method,
+            });
+          }
+        }
+        return res.status(200).json({ orders: existing, checkout, idempotent: true });
       }
     }
 
@@ -141,8 +172,10 @@ router.post('/', requireVerified, (req, res) => {
     }
 
     const cfg = getSetting('site_config', DEFAULT_SITE_SETTINGS);
-    const commissionPct = Math.max(0, Math.min(20, Number(cfg?.commission_rate || 0))) / 100;
-    const stripeConfigured = Boolean(process.env.STRIPE_SECRET_KEY);
+    const rawRate = cfg?.commission_rate ?? DEFAULT_SITE_SETTINGS.commission_rate;
+    const commissionPct = Math.max(0, Math.min(20, Number(rawRate))) / 100;
+    const payCfg = getPaymentConfig();
+    const stripeConfigured = payCfg.stripeConfigured;
 
     db.exec('BEGIN IMMEDIATE;');
     txOpen = true;
@@ -158,10 +191,10 @@ router.post('/', requireVerified, (req, res) => {
     const tx = db.prepare(`
       INSERT INTO orders (
         order_code, buyer_id, seller_id, listing_id, order_type,
-        rent_start, rent_end, quantity, unit_price_pln, deposit_pln, service_fee_pln, total_pln,
+        rent_start, rent_end, quantity, unit_price_pln, deposit_pln, service_fee_pln, delivery_fee_pln, seller_payout_pln, total_pln,
         payment_method, delivery_method, handover_spot, status,
-        payment_provider, payment_status, idempotency_key
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        payment_provider, payment_status, payout_status, idempotency_key
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     for (let idx = 0; idx < list.length; idx++) {
@@ -171,7 +204,9 @@ router.post('/', requireVerified, (req, res) => {
         return failTx(400, 'Invalid listing ID in order.');
       }
 
-      const listing = db.prepare('SELECT * FROM listings WHERE id = ?').get(lid);
+      const listing = db
+        .prepare("SELECT l.* FROM listings l JOIN users u ON u.id = l.seller_id WHERE l.id = ? AND u.status = 'active'")
+        .get(lid);
       if (!listing || listing.status !== 'active') {
         return failTx(404, `Listing #${lid} is no longer available.`);
       }
@@ -197,6 +232,14 @@ router.post('/', requireVerified, (req, res) => {
         if (dupPending) {
           return failTx(409, `You already have an open order request for "${listing.title_en}".`);
         }
+        const activeRental = db
+          .prepare(
+            "SELECT id FROM orders WHERE listing_id = ? AND order_type = 'rent' AND status IN ('confirmed', 'active') LIMIT 1"
+          )
+          .get(listing.id);
+        if (activeRental) {
+          return failTx(409, `"${listing.title_en}" currently has an active or confirmed rental booking.`);
+        }
       }
 
       let unitPrice = 0;
@@ -205,25 +248,22 @@ router.post('/', requireVerified, (req, res) => {
       let rentEnd = null;
 
       if (orderType === 'rent') {
-        rentStart = item.rent_start;
-        rentEnd = item.rent_end;
-        const startDate = new Date(rentStart);
-        const endDate = new Date(rentEnd);
-        const todayUtc = new Date().toISOString().slice(0, 10);
-        const startIso = String(rentStart || '').slice(0, 10);
-        const diffDays = Math.ceil((endDate - startDate) / (1000 * 60 * 60 * 24));
+        rentStart = String(item.rent_start || '').trim();
+        rentEnd = String(item.rent_end || '').trim();
+        const todayWarsaw = warsawTodayIso();
+        const startMs = parseUtcDateMs(rentStart);
+        const endMs = parseUtcDateMs(rentEnd);
+        const diffDays = Math.round((endMs - startMs) / (1000 * 60 * 60 * 24));
         if (
-          !rentStart ||
-          !rentEnd ||
-          !/^\d{4}-\d{2}-\d{2}/.test(String(rentStart)) ||
-          !/^\d{4}-\d{2}-\d{2}/.test(String(rentEnd)) ||
-          Number.isNaN(startDate.getTime()) ||
-          Number.isNaN(endDate.getTime()) ||
-          endDate <= startDate
+          !isValidIsoDate(rentStart) ||
+          !isValidIsoDate(rentEnd) ||
+          !Number.isFinite(startMs) ||
+          !Number.isFinite(endMs) ||
+          endMs <= startMs
         ) {
-          return failTx(400, 'Valid rental start and end dates are required.');
+          return failTx(400, 'Valid rental start and end dates (YYYY-MM-DD) are required.');
         }
-        if (startIso < todayUtc) {
+        if (rentStart < todayWarsaw) {
           return failTx(400, 'Rental start date cannot be in the past.');
         }
         if (diffDays > 365) {
@@ -232,7 +272,11 @@ router.post('/', requireVerified, (req, res) => {
         const existingBookings = db
           .prepare(`
             SELECT rent_start, rent_end FROM orders
-            WHERE listing_id = ? AND order_type = 'rent' AND status IN ('confirmed', 'active', 'pending')
+            WHERE listing_id = ? AND order_type = 'rent'
+              AND (
+                status IN ('confirmed', 'active')
+                OR (status = 'pending' AND datetime(created_at) >= datetime('now', '-30 minutes'))
+              )
           `)
           .all(listing.id);
         const conflict = existingBookings.find((b) =>
@@ -256,14 +300,13 @@ router.post('/', requireVerified, (req, res) => {
         itemDelivery = 35;
         seenCourierSellers.add(listing.seller_id);
       }
-      const total = unitPrice + deposit + fee + itemDelivery;
+      const total = Math.round((unitPrice + deposit + fee + itemDelivery) * 100) / 100;
+      const sellerPayoutPln = Math.round((unitPrice + itemDelivery) * 100) / 100;
       const orderCode = generateOrderCode();
       const initialStatus = 'pending';
-      const paymentProvider = stripeConfigured ? 'stripe_pending' : 'direct_settlement';
-      const paymentStatus =
-        cleanPayMethod === 'cash_escrow'
-          ? 'pay_on_handover'
-          : 'awaiting_seller_approval';
+      const paymentProvider = stripeConfigured ? 'stripe' : 'nomady_demo_escrow';
+      const paymentStatus = 'awaiting_payment';
+      const payoutStatus = 'not_funded';
       const scopedKey = rawKey
         ? idx === 0
           ? `u${req.user.id}:${rawKey}`
@@ -283,6 +326,8 @@ router.post('/', requireVerified, (req, res) => {
         unitPrice,
         deposit,
         fee,
+        itemDelivery,
+        sellerPayoutPln,
         total,
         cleanPayMethod,
         cleanDelivery,
@@ -290,13 +335,14 @@ router.post('/', requireVerified, (req, res) => {
         initialStatus,
         paymentProvider,
         paymentStatus,
+        payoutStatus,
         scopedKey
       );
 
       const msgText =
         orderType === 'rent'
-          ? `Rental request ${orderCode} submitted (${rentStart} → ${rentEnd}) at ${spot}. Total: ${total} PLN — awaiting seller confirmation within 48h.`
-          : `Order request ${orderCode} submitted for "${listing.title_en}" at ${spot}. Total: ${total} PLN — awaiting seller confirmation within 48h.`;
+          ? `Rental order ${orderCode} created (${rentStart} → ${rentEnd}) at ${spot}. Total: ${total} PLN (Awaiting Nomady Escrow payment).`
+          : `Order ${orderCode} created for "${listing.title_en}" at ${spot}. Total: ${total} PLN (Awaiting Nomady Escrow payment).`;
       ensureListingConversation(req.user.id, listing.seller_id, listing.id, msgText);
 
       createdOrders.push(db.prepare('SELECT * FROM orders WHERE id = ?').get(info.lastInsertRowid));
@@ -304,7 +350,18 @@ router.post('/', requireVerified, (req, res) => {
 
     db.exec('COMMIT;');
     txOpen = false;
-    res.status(201).json({ orders: createdOrders });
+
+    let checkout = null;
+    if (initiate_checkout && createdOrders.length > 0) {
+      checkout = await createEscrowCheckoutSession({
+        orders: createdOrders,
+        buyer: req.user,
+        originUrl: req.get('origin') || origin,
+        paymentMethod: cleanPayMethod,
+      });
+    }
+
+    res.status(201).json({ orders: createdOrders, checkout });
   } catch (err) {
     if (txOpen) {
       try {
@@ -347,7 +404,7 @@ router.get('/mine', requireAuth, (req, res) => {
   });
 });
 
-router.patch('/:id/status', requireAuth, (req, res) => {
+router.patch('/:id/status', requireAuth, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
     return res.status(400).json({ error: 'Invalid order ID.' });
@@ -380,9 +437,26 @@ router.patch('/:id/status', requireAuth, (req, res) => {
       if (order.status !== 'pending' || !isSeller) {
         return res.status(403).json({ error: 'Only the seller can confirm a pending order request.' });
       }
+      if (
+        order.payment_method !== 'cash_escrow' &&
+        ['awaiting_payment', 'pending', 'awaiting_seller_approval'].includes(order.payment_status)
+      ) {
+        return res.status(409).json({
+          error: 'Buyer must complete Nomady Escrow payment before the seller can accept this order.',
+        });
+      }
     } else if (status === 'active') {
+      if (!isSeller) {
+        return res.status(403).json({ error: 'Only the seller can mark a confirmed order active.' });
+      }
       if (order.status !== 'confirmed') {
         return res.status(400).json({ error: 'Order must be confirmed by the seller before marking active.' });
+      }
+      if (
+        order.payment_method !== 'cash_escrow' &&
+        !['held_in_escrow', 'held_awaiting_seller_payout'].includes(order.payment_status)
+      ) {
+        return res.status(409).json({ error: 'Escrow funds must be held before starting handover/rental.' });
       }
     } else if (status === 'completed') {
       if (!['confirmed', 'active'].includes(order.status)) {
@@ -394,7 +468,21 @@ router.patch('/:id/status', requireAuth, (req, res) => {
           error: 'Active rentals cannot be cancelled directly. Please file a 48h handover claim/dispute.',
         });
       }
-      if (!['pending', 'confirmed', 'disputed'].includes(order.status)) {
+      if (order.status === 'disputed' || order.payment_status === 'disputed_held') {
+        return res.status(403).json({
+          error: 'Disputed orders can only be cancelled or refunded by Nomady moderators.',
+        });
+      }
+      if (isBuyer && !isSeller) {
+        const unpaidPending =
+          order.status === 'pending' &&
+          ['awaiting_payment', 'pending', 'pay_on_handover'].includes(order.payment_status);
+        if (!unpaidPending) {
+          return res.status(403).json({
+            error: 'Paid or confirmed orders cannot be cancelled directly by the buyer. Open a 48h handover claim or ask the seller/support to cancel.',
+          });
+        }
+      } else if (!['pending', 'confirmed'].includes(order.status)) {
         return res.status(400).json({ error: 'Cannot cancel this order in its current state.' });
       }
     } else if (status === 'disputed') {
@@ -418,6 +506,27 @@ router.patch('/:id/status', requireAuth, (req, res) => {
 
   let txOpen = false;
   try {
+    if (status === 'completed' && order.payment_method !== 'cash_escrow') {
+      if (['awaiting_payment', 'pending'].includes(order.payment_status)) {
+        return res.status(400).json({
+          error: 'Payment must be completed into Nomady Escrow before confirming receipt and releasing payout.',
+        });
+      }
+      const payoutRes = await releaseOrderPayoutToSeller(id, req.user.id, { forceAdmin: isAdmin });
+      return res.json({ order: payoutRes.order, payout: payoutRes });
+    }
+
+    if (
+      status === 'cancelled' &&
+      (['held_in_escrow', 'disputed_held', 'refund_required', 'partially_refunded'].includes(order.payment_status) ||
+        (isAdmin && order.payment_status === 'held_awaiting_seller_payout'))
+    ) {
+      const refundRes = await refundEscrowOrder(id, req.user.id, {
+        note: `Order ${order.order_code} cancelled prior to handover — refunded from Nomady Escrow.`,
+      });
+      return res.json({ order: refundRes.order, refunded: true, refundAmountPln: refundRes.refundAmountPln });
+    }
+
     db.exec('BEGIN IMMEDIATE;');
     txOpen = true;
 
@@ -430,9 +539,19 @@ router.patch('/:id/status', requireAuth, (req, res) => {
           txOpen = false;
           return res.status(409).json({ error: 'Listing is no longer active and cannot be confirmed.' });
         }
+        const activeRental = db
+          .prepare(
+            "SELECT id FROM orders WHERE listing_id = ? AND id != ? AND order_type = 'rent' AND status IN ('confirmed', 'active') LIMIT 1"
+          )
+          .get(order.listing_id, id);
+        if (activeRental) {
+          db.exec('ROLLBACK;');
+          txOpen = false;
+          return res.status(409).json({ error: 'Listing has an active or confirmed rental booking and cannot be sold.' });
+        }
         db.prepare("UPDATE listings SET status = 'sold' WHERE id = ?").run(order.listing_id);
         db.prepare(
-          "UPDATE orders SET status = 'cancelled', payment_status = 'cancelled' WHERE listing_id = ? AND id != ? AND status = 'pending'"
+          "UPDATE orders SET status = 'cancelled', payment_status = 'cancelled', payout_status = 'cancelled' WHERE listing_id = ? AND id != ? AND status = 'pending'"
         ).run(order.listing_id, id);
       } else if (order.order_type === 'rent') {
         const conflicts = db
@@ -456,15 +575,31 @@ router.patch('/:id/status', requireAuth, (req, res) => {
           : status === 'confirmed'
             ? order.payment_method === 'cash_escrow'
               ? 'pay_on_handover'
-              : 'confirmed_awaiting_handover'
+              : order.payment_status
             : status === 'disputed'
-              ? 'disputed'
+              ? ['held_in_escrow', 'held_awaiting_seller_payout'].includes(order.payment_status)
+                ? 'disputed_held'
+                : 'disputed'
               : order.payment_status;
 
-    db.prepare('UPDATE orders SET status = ?, payment_status = ? WHERE id = ?').run(status, nextPaymentStatus, id);
+    const nextPayoutStatus =
+      status === 'completed' && order.payment_method === 'cash_escrow'
+        ? 'cash_direct'
+        : status === 'cancelled'
+          ? 'cancelled'
+          : status === 'disputed' && ['held_in_escrow', 'awaiting_seller_onboarding'].includes(order.payout_status)
+            ? 'frozen'
+            : order.payout_status;
+
+    db.prepare('UPDATE orders SET status = ?, payment_status = ?, payout_status = ? WHERE id = ?').run(
+      status,
+      nextPaymentStatus,
+      nextPayoutStatus,
+      id
+    );
 
     if (status === 'cancelled' && order.order_type === 'buy') {
-      db.prepare("UPDATE listings SET status = 'active' WHERE id = ? AND status = 'sold'").run(order.listing_id);
+      safeRelistBuyListingIfUnused(order.listing_id, order.id);
     }
 
     if (status === 'disputed') {
@@ -474,6 +609,15 @@ router.patch('/:id/status', requireAuth, (req, res) => {
         id,
         `[48h Handover Claim · ${order.order_code}] ${cleanReason}`
       );
+      recordLedgerEvent({
+        orderId: order.id,
+        orderCode: order.order_code,
+        eventType: 'dispute_frozen',
+        amountPln: order.total_pln,
+        provider: order.payment_provider || 'nomady_demo_escrow',
+        actorUserId: req.user.id,
+        note: `48h handover claim opened; escrow payout frozen pending resolution: ${cleanReason.slice(0, 200)}`,
+      });
     }
 
     if (status === 'confirmed') {

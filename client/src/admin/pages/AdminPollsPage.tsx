@@ -146,7 +146,7 @@ export const AdminPollsPage: React.FC = () => {
                   <div className="space-y-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <StatusBadge status={p.active ? 'active' : 'draft'} label={p.active ? (isPl ? 'Aktywna' : 'Active') : (isPl ? 'Ukryta' : 'Inactive')} />
-                      <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold uppercase text-[10px]">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold uppercase text-[10px] leading-none">
                         {p.scope}
                       </span>
                     </div>
@@ -237,13 +237,13 @@ export const AdminPollsPage: React.FC = () => {
         }
       >
         <form id="admin-poll-form" onSubmit={handleSave} className="space-y-4 text-xs">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+            <div className="flex flex-col justify-between h-full gap-1">
               <span className="font-semibold text-slate-700 block">{isPl ? 'Sekcja (Scope)' : 'Scope'}</span>
               <CustomSelect
                 value={scope}
                 searchable={false}
-                triggerClassName="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold"
+                triggerClassName="w-full h-[34px] px-3 rounded-lg border border-slate-200 bg-white font-semibold"
                 options={[
                   { value: 'events', label: 'events' },
                   { value: 'journal', label: 'journal' },
@@ -252,7 +252,7 @@ export const AdminPollsPage: React.FC = () => {
                 onChange={(v) => setScope(v as 'events' | 'journal' | 'marketplace')}
               />
             </div>
-            <label className="flex items-center gap-2 font-semibold cursor-pointer pt-5">
+            <label className="h-[34px] px-3 rounded-lg border border-slate-200 bg-slate-50 flex items-center gap-2 font-semibold cursor-pointer">
               <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} className="accent-[#1F6B4E]" />
               {isPl ? 'Aktywna w serwisie' : 'Active on storefront'}
             </label>
@@ -275,7 +275,7 @@ export const AdminPollsPage: React.FC = () => {
                 onClick={() =>
                   setOptions((prev) => [
                     ...prev,
-                    { id: `opt-${prev.length + 1}`, label_en: '', label_pl: '', votes: 0 },
+                    { id: `opt-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, label_en: '', label_pl: '', votes: 0 },
                   ])
                 }
                 className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-semibold text-slate-700"
@@ -284,7 +284,7 @@ export const AdminPollsPage: React.FC = () => {
               </button>
             </div>
             {options.map((o, idx) => (
-              <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+              <div key={o.id} className="flex items-center gap-2">
                 <input
                   required
                   value={o.label_en}
@@ -294,7 +294,7 @@ export const AdminPollsPage: React.FC = () => {
                     setOptions(next);
                   }}
                   placeholder={`Option ${idx + 1} (EN)`}
-                  className="col-span-5 px-2.5 py-1.5 rounded-lg border border-slate-200"
+                  className="flex-1 min-w-0 h-[34px] px-2.5 rounded-lg border border-slate-200"
                 />
                 <input
                   value={o.label_pl}
@@ -304,7 +304,7 @@ export const AdminPollsPage: React.FC = () => {
                     setOptions(next);
                   }}
                   placeholder={`Opcja ${idx + 1} (PL)`}
-                  className="col-span-5 px-2.5 py-1.5 rounded-lg border border-slate-200"
+                  className="flex-1 min-w-0 h-[34px] px-2.5 rounded-lg border border-slate-200"
                 />
                 <input
                   type="number"
@@ -316,13 +316,13 @@ export const AdminPollsPage: React.FC = () => {
                     setOptions(next);
                   }}
                   title="Votes"
-                  className="col-span-1 px-2 py-1.5 rounded-lg border border-slate-200 text-center"
+                  className="w-20 shrink-0 h-[34px] px-2 rounded-lg border border-slate-200 text-center tabular-nums"
                 />
                 <button
                   type="button"
                   disabled={options.length <= 2}
                   onClick={() => setOptions((prev) => prev.filter((_, i) => i !== idx))}
-                  className="col-span-1 p-1.5 text-red-600 disabled:opacity-30"
+                  className="w-8 h-8 shrink-0 flex items-center justify-center rounded-lg text-red-600 hover:bg-red-50 disabled:opacity-30"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>

@@ -21,6 +21,12 @@ export function seedDatabase({ force = false } = {}) {
 
   if (force) {
     db.exec(`
+      DELETE FROM escrow_ledger;
+      DELETE FROM stripe_webhook_events;
+      DELETE FROM dsa_notices;
+      DELETE FROM contact_messages;
+      DELETE FROM moderation_events;
+      DELETE FROM auth_codes;
       DELETE FROM reports;
       DELETE FROM messages;
       DELETE FROM conversations;
@@ -51,6 +57,9 @@ export function seedDatabase({ force = false } = {}) {
   `);
 
   const envAdminPass = String(process.env.ADMIN_INITIAL_PASSWORD || '').trim();
+  if (process.env.NODE_ENV === 'production' && envAdminPass.length < 12) {
+    throw new Error('ADMIN_INITIAL_PASSWORD (min 12 chars) is required when seeding in production.');
+  }
   const adminPass = hashPassword(envAdminPass.length >= 12 ? envAdminPass : 'Admin123!');
   const userPass = hashPassword('Nomady123!');
 
@@ -451,25 +460,25 @@ export function seedDatabase({ force = false } = {}) {
   const insertOrder = db.prepare(`
     INSERT INTO orders (
       order_code, buyer_id, seller_id, listing_id, order_type,
-      rent_start, rent_end, quantity, unit_price_pln, deposit_pln, service_fee_pln, total_pln,
-      payment_method, delivery_method, handover_spot, status
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 0, ?, ?, ?, ?, ?)
+      rent_start, rent_end, quantity, unit_price_pln, deposit_pln, service_fee_pln, seller_payout_pln, total_pln,
+      payment_method, delivery_method, handover_spot, status, payment_status, payout_status
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   insertOrder.run(
     'NMD-26-1041', alexId, kasiaId, listingIds[0], 'buy',
-    null, null, 460, 0, 460,
-    'blik_escrow', 'handover_hub', 'Politechnika Warszawska Main Hall', 'completed'
+    null, null, 460, 0, 13.8, 460, 473.8,
+    'blik_escrow', 'handover_hub', 'Politechnika Warszawska Main Hall', 'completed', 'released_to_seller', 'released'
   );
   insertOrder.run(
     'NMD-26-1088', alexId, liamId, listingIds[2], 'rent',
-    '2026-12-10', '2026-12-24', 300, 400, 700,
-    'card_escrow', 'handover_hub', 'Metro Świętokrzyska Concourse', 'active'
+    '2026-12-10', '2026-12-24', 300, 400, 9, 300, 709,
+    'card_escrow', 'handover_hub', 'Metro Świętokrzyska Concourse', 'active', 'held_in_escrow', 'held_in_escrow'
   );
   insertOrder.run(
     'NMD-26-1102', zofiaId, alexId, listingIds[5], 'buy',
-    null, null, 420, 0, 420,
-    'blik_escrow', 'handover_hub', 'SGH Mokotów Campus Rotunda', 'completed'
+    null, null, 420, 0, 12.6, 420, 432.6,
+    'blik_escrow', 'handover_hub', 'SGH Mokotów Campus Rotunda', 'completed', 'released_to_seller', 'released'
   );
 
   // Events (6 upcoming + 2 past attended by Alex)

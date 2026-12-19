@@ -24,6 +24,8 @@ import reportsRoutes from './routes/reports.mjs';
 import contactRoutes from './routes/contact.mjs';
 import adminRoutes from './routes/admin.mjs';
 import usersRoutes from './routes/users.mjs';
+import paymentsRoutes, { stripeWebhookHandler } from './routes/payments.mjs';
+import { getPaymentConfig } from './payments.mjs';
 import { requireAuth } from './auth.mjs';
 import { csrfOriginGuard, validateUploadedImages } from './security.mjs';
 import { warmUpImageSafety } from './imageSafety.mjs';
@@ -70,7 +72,7 @@ app.use(
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", 'https://accounts.google.com'],
+        scriptSrc: ["'self'", 'https://accounts.google.com', 'https://js.stripe.com'],
         styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://accounts.google.com'],
         fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
         imgSrc: [
@@ -80,12 +82,13 @@ app.use(
           'https://tile.openstreetmap.org',
           'https://*.tile.openstreetmap.org',
           'https://lh3.googleusercontent.com',
+          'https://*.googleusercontent.com',
         ],
         mediaSrc: ["'self'", 'blob:'],
-        connectSrc: ["'self'", 'https://oauth2.googleapis.com', 'https://accounts.google.com'],
-        frameSrc: ['https://accounts.google.com'],
+        connectSrc: ["'self'", 'https://oauth2.googleapis.com', 'https://www.googleapis.com', 'https://accounts.google.com', 'https://api.stripe.com'],
+        frameSrc: ['https://accounts.google.com', 'https://js.stripe.com', 'https://checkout.stripe.com'],
         frameAncestors: ["'none'"],
-        formAction: ["'self'"],
+        formAction: ["'self'", 'https://checkout.stripe.com', 'https://accounts.google.com'],
         objectSrc: ["'none'"],
         baseUri: ["'self'"],
       },
@@ -94,7 +97,7 @@ app.use(
 );
 
 app.use((_req, res, next) => {
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), payment=(), usb=(), geolocation=()');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), payment=(self "https://js.stripe.com" "https://checkout.stripe.com"), usb=(), geolocation=()');
   next();
 });
 
@@ -110,6 +113,16 @@ app.use(
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
   })
 );
+// Stripe webhook requires raw body signature verification before express.json() & CSRF guard
+const webhookLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: IS_PROD ? 600 : 10000,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'Too many webhook requests.' },
+});
+app.post('/api/payments/webhook', webhookLimiter, express.raw({ type: 'application/json' }), stripeWebhookHandler);
+
 app.use(express.json({ limit: '256kb' }));
 app.use(cookieParser());
 app.use('/api', (_req, res, next) => {
@@ -218,6 +231,8 @@ app.get('/sitemap.xml', (_req, res) => {
       { loc: '/events', changefreq: 'daily', priority: '0.8' },
       { loc: '/journal', changefreq: 'weekly', priority: '0.8' },
       { loc: '/contact', changefreq: 'monthly', priority: '0.6' },
+      { loc: '/how-it-works', changefreq: 'weekly', priority: '0.8' },
+      { loc: '/sell', changefreq: 'weekly', priority: '0.7' },
       { loc: '/terms', changefreq: 'monthly', priority: '0.4' },
       { loc: '/privacy', changefreq: 'monthly', priority: '0.4' },
       { loc: '/cookies', changefreq: 'monthly', priority: '0.3' },
@@ -267,7 +282,7 @@ app.get('/sitemap.xml', (_req, res) => {
     res.setHeader('Cache-Control', 'public, max-age=300');
     res.type('application/xml').send(xml);
   } catch (err) {
-    res.status(500).type('text/plain').send(err.message);
+    res.status(500).type('text/plain').send(IS_PROD ? 'Internal server error' : err.message);
   }
 });
 
@@ -281,7 +296,7 @@ app.get('/api/site-settings', (_req, res) => {
     settings,
     districts: WARSAW_DISTRICTS,
     hubs: getHandoverHubs(),
-    payments: { stripeConfigured: Boolean(process.env.STRIPE_SECRET_KEY) },
+    payments: getPaymentConfig(),
   });
 });
 
@@ -317,6 +332,7 @@ app.post('/api/upload', requireAuth, uploadMiddleware, validateUploadedImages, (
 });
 app.use('/api/listings', listingsRoutes);
 app.use('/api/orders', ordersRoutes);
+app.use('/api/payments', writeLimiter, paymentsRoutes);
 app.use('/api/wishlists', wishlistsRoutes);
 app.use('/api/reviews', reviewsRoutes);
 app.use('/api/events', eventsRoutes);

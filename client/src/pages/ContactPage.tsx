@@ -13,8 +13,13 @@ export const ContactPage: React.FC = () => {
 
   const contactEmail = siteSettings?.contact_email?.trim() || 'hello@thenomady.com';
   const partnersEmail = siteSettings?.partners_email?.trim() || 'partners@thenomady.com';
-  const supportHours = siteSettings?.support_hours?.trim() || 'Mon – Fri, 09:00 – 18:00 CET';
+  const rawSupportHours = siteSettings?.support_hours?.trim() || 'Mon – Fri, 09:00 – 18:00 CET';
+  const supportHours = isPl
+    ? rawSupportHours.replace(/^Mon\s*[–-]\s*Fri/i, 'Pon – Pt')
+    : rawSupportHours;
   const instagramUrl = siteSettings?.social_instagram?.trim() || 'https://www.instagram.com/thenomady.pl/';
+  const facebookUrl =
+    siteSettings?.social_facebook?.trim() || 'https://www.facebook.com/share/1dTUL1PSf6/?mibextid=wwXIfr';
 
   const [name, setName] = useState(user?.name || '');
   const [email, setEmail] = useState(user?.email || '');
@@ -92,7 +97,7 @@ export const ContactPage: React.FC = () => {
     <div className="pt-24 pb-24 bg-surface-bg text-ink-primary min-h-screen mobile-bottom-pad">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 space-y-10">
         {/* Minimal Editorial Header */}
-        <header className="space-y-3 max-w-2xl">
+        <div className="space-y-3 max-w-2xl">
           <div className="text-xs font-bold uppercase tracking-[0.18em] text-nomad-green">
             Nomady Warsaw
           </div>
@@ -104,7 +109,7 @@ export const ContactPage: React.FC = () => {
               ? 'Masz pytanie, potrzebujesz pomocy z ogłoszeniem lub chcesz nawiązać współpracę w Warszawie? Napisz do nas bezpośrednio.'
               : 'Questions, listing help, or Warsaw partnerships? Send us a note and our team will reply straight to your inbox.'}
           </p>
-        </header>
+        </div>
 
         {/* Main 2-Column Layout */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
@@ -146,9 +151,9 @@ export const ContactPage: React.FC = () => {
               </div>
             ) : (
               <form onSubmit={handleSubmit} className="space-y-5">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <label className="block space-y-1.5">
-                    <span className="text-xs font-semibold text-ink-secondary">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+                  <label className="flex flex-col justify-between h-full gap-1.5">
+                    <span className="text-xs font-semibold text-ink-secondary leading-tight">
                       {isPl ? 'Imię i nazwisko *' : 'Your name *'}
                     </span>
                     <input
@@ -159,12 +164,12 @@ export const ContactPage: React.FC = () => {
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       placeholder={isPl ? 'Jan Kowalski' : 'Alex Nowak'}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-surface-border bg-surface-bg/50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-nomad-green/30 focus:border-nomad-green/50 text-sm text-ink-primary placeholder:text-ink-muted transition"
+                      className="w-full h-[42px] px-3.5 rounded-xl border border-surface-border bg-surface-bg/50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-nomad-green/30 focus:border-nomad-green/50 text-sm text-ink-primary placeholder:text-ink-muted transition"
                     />
                   </label>
 
-                  <label className="block space-y-1.5">
-                    <span className="text-xs font-semibold text-ink-secondary">
+                  <label className="flex flex-col justify-between h-full gap-1.5">
+                    <span className="text-xs font-semibold text-ink-secondary leading-tight">
                       {isPl ? 'Adres e-mail *' : 'Email address *'}
                     </span>
                     <input
@@ -174,7 +179,7 @@ export const ContactPage: React.FC = () => {
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="you@example.com"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-surface-border bg-surface-bg/50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-nomad-green/30 focus:border-nomad-green/50 text-sm text-ink-primary placeholder:text-ink-muted transition"
+                      className="w-full h-[42px] px-3.5 rounded-xl border border-surface-border bg-surface-bg/50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-nomad-green/30 focus:border-nomad-green/50 text-sm text-ink-primary placeholder:text-ink-muted transition"
                     />
                   </label>
                 </div>
@@ -232,7 +237,7 @@ export const ContactPage: React.FC = () => {
                 <div className="pt-1 space-y-2.5">
                   <button
                     type="submit"
-                    disabled={sending || message.trim().length < 10}
+                    disabled={sending}
                     className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-7 py-3 rounded-full bg-ink-primary hover:bg-nomad-green text-white text-sm font-bold disabled:opacity-45 disabled:hover:bg-ink-primary transition"
                   >
                     <Send className="w-4 h-4" />
@@ -336,7 +341,36 @@ export const ContactPage: React.FC = () => {
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 font-semibold text-ink-primary hover:text-nomad-green transition"
                     >
-                      <span>@thenomady.pl</span>
+                      <span>
+                        {(() => {
+                          try {
+                            const seg = new URL(instagramUrl).pathname.replace(/^\/+|\/+$/g, '').split('/')[0];
+                            return seg ? `@${seg}` : 'Instagram';
+                          } catch {
+                            return '@thenomady.pl';
+                          }
+                        })()}
+                      </span>
+                      <ArrowUpRight className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
+                </div>
+              )}
+
+              {facebookUrl && (
+                <div className="flex items-start gap-3 pt-3 border-t border-surface-border">
+                  <svg viewBox="0 0 24 24" className="w-4 h-4 text-[#1877F2] fill-current shrink-0 mt-0.5" aria-hidden="true">
+                    <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073Z" />
+                  </svg>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-ink-muted">Facebook</div>
+                    <a
+                      href={facebookUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-semibold text-ink-primary hover:text-[#1877F2] transition"
+                    >
+                      <span>Nomady Warsaw</span>
                       <ArrowUpRight className="w-3.5 h-3.5" />
                     </a>
                   </div>

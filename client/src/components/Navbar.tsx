@@ -29,8 +29,6 @@ export const Navbar: React.FC = () => {
     setLang,
     currency,
     setCurrency,
-    motionMode,
-    setMotionMode,
     cart,
     setCartOpen,
     unreadCount,
@@ -88,13 +86,13 @@ export const Navbar: React.FC = () => {
         >
           {lang === 'pl' ? 'Przejdź do treści' : 'Skip to main content'}
         </a>
-        <div className="max-w-[1440px] mx-auto px-3.5 sm:px-4 lg:px-10 h-14 sm:h-16 flex items-center justify-between gap-2 lg:gap-4">
+        <div className="max-w-[1440px] mx-auto px-3.5 sm:px-5 lg:px-6 xl:px-10 h-14 sm:h-16 flex items-center justify-between gap-2 xl:gap-4">
           <Link to="/" className="shrink-0 origin-left scale-95 sm:scale-100">
             <NomadyLogo darkText />
           </Link>
 
           {/* Desktop & Tablet Center Nav */}
-          <nav className="hidden md:flex items-center gap-0.5 lg:gap-1">
+          <nav className="hidden md:flex items-center gap-0.5 xl:gap-1 min-w-0">
             {navLinks.map((item) => {
               const active = location.pathname.startsWith(item.to);
               return (
@@ -102,7 +100,7 @@ export const Navbar: React.FC = () => {
                   key={item.to}
                   to={item.to}
                   aria-current={active ? 'page' : undefined}
-                  className={`relative px-2 lg:px-3.5 py-2 rounded-full text-xs lg:text-sm whitespace-nowrap transition ${
+                  className={`relative px-2 lg:px-2.5 xl:px-3.5 py-2 rounded-full text-xs xl:text-sm whitespace-nowrap transition ${
                     active
                       ? 'text-[#222222] font-semibold'
                       : 'text-[#6A6A6A] font-medium hover:text-[#222222] hover:bg-[#F7F7F7]'
@@ -110,7 +108,7 @@ export const Navbar: React.FC = () => {
                 >
                   {item.label}
                   {active && (
-                    <span className="absolute inset-x-3 lg:inset-x-4 -bottom-[11px] h-[2px] rounded-full bg-nomad-green" />
+                    <span className="absolute inset-x-2.5 xl:inset-x-4 -bottom-[11px] h-[2px] rounded-full bg-nomad-green" />
                   )}
                 </Link>
               );
@@ -121,17 +119,28 @@ export const Navbar: React.FC = () => {
           <div className="flex items-center gap-1 lg:gap-2 shrink-0">
             <Link
               to="/sell"
-              className="hidden lg:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-sm font-semibold text-[#222222] hover:bg-[#F7F7F7] whitespace-nowrap transition"
+              className="hidden lg:inline-flex items-center justify-end gap-1.5 lg:w-[88px] xl:w-[178px] px-2.5 xl:px-3 py-1.5 xl:py-2 rounded-full text-xs xl:text-sm font-semibold text-[#222222] hover:bg-[#F7F7F7] whitespace-nowrap transition"
             >
-              <PlusCircle className="w-4 h-4 text-nomad-green" />
-              {t.nav.sellRent}
+              <PlusCircle className="w-4 h-4 text-nomad-green shrink-0" />
+              <span className="hidden xl:inline">{t.nav.sellRent}</span>
+              <span className="xl:hidden">{lang === 'pl' ? 'Wystaw' : 'Sell'}</span>
             </Link>
+
+            <button
+              type="button"
+              onClick={() => setLang(lang === 'en' ? 'pl' : 'en')}
+              className="sm:hidden min-w-[34px] h-8 px-2 rounded-full border border-[#DDDDDD] bg-white text-[11px] font-bold text-[#222222] uppercase flex items-center justify-center transition hover:bg-[#F7F7F7]"
+              title="Switch Language (EN / PL)"
+              aria-label={lang === 'pl' ? 'Zmień język (EN / PL)' : 'Switch Language (EN / PL)'}
+            >
+              {lang.toUpperCase()}
+            </button>
 
             <div className="hidden sm:flex items-center rounded-full p-0.5 text-xs font-semibold border border-[#DDDDDD] bg-white text-[#222222]">
               <button
                 type="button"
                 onClick={() => setLang(lang === 'en' ? 'pl' : 'en')}
-                className="px-2 lg:px-2.5 py-1 rounded-full hover:bg-[#F7F7F7] uppercase transition"
+                className="min-w-[34px] text-center px-2 lg:px-2.5 py-1 rounded-full hover:bg-[#F7F7F7] uppercase transition"
                 title="Switch Language (EN / PL)"
               >
                 {lang.toUpperCase()}
@@ -140,7 +149,7 @@ export const Navbar: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setCurrency(currency === 'PLN' ? 'EUR' : 'PLN')}
-                className="px-2 lg:px-2.5 py-1 rounded-full hover:bg-[#F7F7F7] transition"
+                className="min-w-[44px] text-center px-2 lg:px-2.5 py-1 rounded-full hover:bg-[#F7F7F7] transition"
                 title="Switch Currency (PLN / EUR)"
               >
                 {currency}
@@ -179,7 +188,7 @@ export const Navbar: React.FC = () => {
             <button
               type="button"
               onClick={() => setCartOpen(true)}
-              aria-label="Open cart"
+              aria-label={lang === 'pl' ? 'Otwórz koszyk' : 'Open cart'}
               className="relative w-10 h-10 sm:w-9 sm:h-9 rounded-full flex items-center justify-center text-[#222222] hover:bg-[#F7F7F7] transition"
             >
               <ShoppingBag className="w-[18px] h-[18px] sm:w-4 sm:h-4" />
@@ -195,7 +204,7 @@ export const Navbar: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setUserMenuOpen((v) => !v)}
-                aria-label="Account menu"
+                aria-label={lang === 'pl' ? 'Menu konta' : 'Account menu'}
                 aria-expanded={userMenuOpen}
                 className="flex items-center gap-2 sm:gap-2.5 p-1 md:pl-2.5 md:pr-1 lg:pl-3 lg:pr-1.5 md:py-1 rounded-full border-0 md:border md:border-[#DDDDDD] bg-transparent md:bg-white hover:bg-[#F7F7F7] md:hover:shadow-[0_2px_8px_rgba(0,0,0,0.12)] transition"
               >
@@ -260,24 +269,6 @@ export const Navbar: React.FC = () => {
                   </Link>
 
                   <div className="px-2 pb-2 space-y-0.5 text-sm">
-                    <div className="md:hidden pb-1.5 mb-1.5 border-b border-[#EBEBEB] space-y-0.5">
-                      {navLinks.map((item) => (
-                        <Link
-                          key={item.to}
-                          to={item.to}
-                          onClick={() => setUserMenuOpen(false)}
-                          className="flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-[#F7F7F7] font-medium text-[#222222]"
-                        >
-                          {item.to === '/marketplace' && <Store className="w-4 h-4 text-[#6A6A6A]" />}
-                          {item.to === '/map' && <MapPin className="w-4 h-4 text-[#6A6A6A]" />}
-                          {item.to === '/events' && <Calendar className="w-4 h-4 text-[#6A6A6A]" />}
-                          {item.to === '/journal' && <BookOpen className="w-4 h-4 text-[#6A6A6A]" />}
-                          {item.to === '/contact' && <Mail className="w-4 h-4 text-[#6A6A6A]" />}
-                          {item.label}
-                        </Link>
-                      ))}
-                    </div>
-
                     <Link
                       to="/dashboard"
                       onClick={(e) => {
@@ -315,29 +306,20 @@ export const Navbar: React.FC = () => {
                       )}
                     </Link>
 
-                    <div className="pt-2 mt-2 border-t border-[#EBEBEB] px-3 py-2 flex items-center justify-between gap-2 text-xs">
-                      <span className="text-[11px] font-semibold text-[#6A6A6A]">{t.nav.motionLabel}</span>
-                      <button
-                        type="button"
-                        onClick={() => setMotionMode(motionMode === 'hifi' ? 'lofi' : 'hifi')}
-                        className="px-2.5 py-1 rounded-full border border-[#DDDDDD] font-medium text-[#222222] hover:border-[#222222] transition"
-                      >
-                        {motionMode === 'hifi' ? 'Hi-Fi' : 'Lo-Fi'}
-                      </button>
-                    </div>
-
                     {user && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setUserMenuOpen(false);
-                          logout();
-                        }}
-                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-red-50 text-red-600 font-medium text-left"
-                      >
-                        <LogOut className="w-4 h-4" />
-                        {t.nav.signOut}
-                      </button>
+                      <div className="pt-2 mt-2 border-t border-[#EBEBEB]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUserMenuOpen(false);
+                            logout();
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-red-50 text-red-600 font-medium text-left"
+                        >
+                          <LogOut className="w-4 h-4" />
+                          {t.nav.signOut}
+                        </button>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -370,7 +352,7 @@ export const Navbar: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setUserMenuOpen(false)}
-                  aria-label="Close menu"
+                  aria-label={lang === 'pl' ? 'Zamknij menu' : 'Close menu'}
                   className="w-9 h-9 rounded-full bg-[#F2F2F2] hover:bg-[#E5E5E5] flex items-center justify-center"
                 >
                   <X className="w-4 h-4" />
@@ -510,13 +492,6 @@ export const Navbar: React.FC = () => {
                       {currency}
                     </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setMotionMode(motionMode === 'hifi' ? 'lofi' : 'hifi')}
-                    className="px-3 py-1.5 rounded-full bg-white border border-[#DDDDDD] font-semibold text-[#6A6A6A]"
-                  >
-                    {motionMode === 'hifi' ? 'Hi-Fi' : 'Lo-Fi'}
-                  </button>
                 </div>
 
                 {user && (

@@ -62,7 +62,8 @@ function escapeHtml(value: string): string {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function truncateWords(text: string, maxLen: number): string {
@@ -221,7 +222,7 @@ const WarsawMapInner: React.FC<WarsawMapProps> = ({
         L.DomEvent.disableScrollPropagation(popupEl);
         popupEl.innerHTML = `
           <div>
-            <img src="${escapeHtml(thumb)}" style="width:100%;height:120px;object-fit:cover;display:block" />
+            <img src="${escapeHtml(thumb)}" alt="${escapeHtml(title)}" onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src='/media/products/prod_01.jpg';}" style="width:100%;height:120px;object-fit:cover;display:block" />
             <div style="padding:10px 12px">
               <div style="font-size:11px;font-weight:700;color:#78716C">${escapeHtml(l.district)} · ${escapeHtml(catLabel)}</div>
               <div style="font-size:13.5px;font-weight:700;color:#181614;margin:2px 0 4px;line-height:1.25">${escapeHtml(title)}</div>
@@ -322,7 +323,7 @@ const WarsawMapInner: React.FC<WarsawMapProps> = ({
         const title = pickLang(ev.title_en, ev.title_pl, lang);
         el.innerHTML = `
           <div>
-            <img src="${escapeHtml(ev.cover_image)}" style="width:100%;height:110px;object-fit:cover;display:block" />
+            <img src="${escapeHtml(ev.cover_image)}" alt="${escapeHtml(title)}" onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src='/media/events/ev_01.jpg';}" style="width:100%;height:110px;object-fit:cover;display:block" />
             <div style="padding:10px 12px">
               <div style="font-size:10px;font-weight:700;color:#1F6B4E;text-transform:uppercase">${escapeHtml(ev.district)} · ${escapeHtml(ev.venue)}</div>
               <div style="font-size:13.5px;font-weight:700;color:#181614;margin:2px 0 6px">${escapeHtml(title)}</div>

@@ -1,6 +1,6 @@
 import express from 'express';
 import crypto from 'node:crypto';
-import { ALLOW_DEMO_AUTH, IS_PROD } from '../env.mjs';
+import { ALLOW_DEMO_AUTH, IS_PROD, JWT_SECRET } from '../env.mjs';
 import { db } from '../db.mjs';
 import {
   hashPassword,
@@ -16,6 +16,15 @@ import {
   getLockRemainingMs,
   recordAuthFailure,
   clearAuthFailures,
+  GOOGLE_OAUTH_STATE_COOKIE,
+  GOOGLE_PENDING_COOKIE,
+  setGoogleCookie,
+  clearGoogleCookie,
+  signOAuthState,
+  verifyOAuthState,
+  signGooglePendingToken,
+  verifyGooglePendingToken,
+  getGoogleOAuthConfig,
 } from '../auth.mjs';
 import { clipText, isSafeOAuthAvatarUrl } from '../security.mjs';
 import { enforceTextSafety, logModerationEvent, validateDisplayName } from '../moderation.mjs';
@@ -39,7 +48,7 @@ function normalizePhone(raw) {
 }
 
 function hashAuthCode(purpose, targetKey, code) {
-  return crypto.createHash('sha256').update(`${purpose}:${targetKey}:${code}`).digest('hex');
+  return crypto.createHmac('sha256', JWT_SECRET).update(`${purpose}:${targetKey}:${code}`).digest('hex');
 }
 
 function getOtpCooldownSeconds(purpose, targetKey, cooldownMs = 30_000) {
@@ -56,7 +65,7 @@ function getOtpCooldownSeconds(purpose, targetKey, cooldownMs = 30_000) {
 }
 
 function issueAuthCode(purpose, targetKey) {
-  const code = String(crypto.randomInt(100000, 999999));
+  const code = String(crypto.randomInt(100000, 1_000_000));
   const codeHash = hashAuthCode(purpose, targetKey, code);
   const expiresAt = Date.now() + OTP_TTL_MS;
   db.prepare(`
@@ -103,10 +112,13 @@ function verifyAndConsumeAuthCode(purpose, targetKey, code) {
   return { ok: true };
 }
 
-router.get('/config', (_req, res) => {
+router.get('/config', (req, res) => {
+  const gCfg = getGoogleOAuthConfig(req);
   res.json({
-    googleClientId: process.env.GOOGLE_CLIENT_ID || null,
-    googleDemoMode: ALLOW_DEMO_AUTH && !process.env.GOOGLE_CLIENT_ID,
+    googleClientId: gCfg.clientId || null,
+    googleOAuthEnabled: gCfg.oauthFlowEnabled,
+    googleGsiEnabled: gCfg.gsiEnabled,
+    googleDemoMode: gCfg.demoMode,
     smtpConfigured: isSmtpConfigured(),
     smsConfigured: isSmsConfigured(),
     devOtpMode: ALLOW_DEMO_AUTH,
@@ -173,7 +185,8 @@ router.post('/login', (req, res) => {
       return res.status(400).json({ error: 'Valid email and password are required.' });
     }
     const lockKey = `login:${cleanEmail}|${req.ip || 'unknown'}`;
-    const lockMs = getLockRemainingMs(lockKey);
+    const emailLockKey = `login_email:${cleanEmail}`;
+    const lockMs = Math.max(getLockRemainingMs(lockKey), getLockRemainingMs(emailLockKey));
     if (lockMs > 0) {
       res.set('Retry-After', String(Math.ceil(lockMs / 1000)));
       return res.status(429).json({ error: 'Too many failed sign-in attempts. Try again in a few minutes or reset your password.' });
@@ -183,12 +196,14 @@ router.post('/login', (req, res) => {
     const passwordOk = verifyPassword(String(password), user?.password_hash || null);
     if (!user || !user.password_hash || !passwordOk) {
       recordAuthFailure(lockKey);
+      recordAuthFailure(emailLockKey, 20, 15 * 60 * 1000);
       return res.status(401).json({ error: 'Invalid email or password.' });
     }
     if (user.status !== 'active') {
       return res.status(403).json({ error: 'Account is suspended. Contact info@thenomady.com.' });
     }
     clearAuthFailures(lockKey);
+    clearAuthFailures(emailLockKey);
     const token = signToken(user);
     setAuthCookie(res, token);
     res.json({ user: sanitizeUser(user), token: IS_PROD ? undefined : token });
@@ -197,97 +212,548 @@ router.post('/login', (req, res) => {
   }
 });
 
-router.post('/google', async (req, res) => {
+function sanitizeReturnTo(raw, fallback = '/dashboard') {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 500) return fallback;
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) return fallback;
+  if (/[\r\n\0]/.test(trimmed)) return fallback;
   try {
-    const { credential, demoProfile } = req.body || {};
-    let gUser = null;
+    const parsed = new URL(trimmed, 'http://localhost');
+    if (parsed.origin !== 'http://localhost') return fallback;
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return fallback;
+  }
+}
 
-    if (process.env.GOOGLE_CLIENT_ID && credential) {
-      gUser = await verifyGoogleCredential(credential);
-      if (!gUser) {
-        return res.status(401).json({ error: 'Invalid Google credential.' });
-      }
-    } else if (ALLOW_DEMO_AUTH && !process.env.GOOGLE_CLIENT_ID && demoProfile?.email) {
-      const email = String(demoProfile.email).trim().toLowerCase();
-      if (!isValidEmail(email)) {
-        return res.status(400).json({ error: 'Valid Google email address required.' });
-      }
-      const existingRoleRow = db.prepare('SELECT role FROM users WHERE email = ?').get(email);
-      if (existingRoleRow?.role === 'admin') {
-        return res.status(403).json({ error: 'Demo Google sign-in cannot access admin accounts.' });
-      }
-      const nameCheck = validateDisplayName(clipText(demoProfile.name || email.split('@')[0], 80));
-      if (!nameCheck.ok) {
-        logModerationEvent({
-          ip: req.ip || '',
-          actionType: 'google_demo_auth',
-          violationType: nameCheck.violationType,
-          detail: nameCheck.error,
-          snippet: demoProfile.name || email,
-        });
-        return res.status(400).json({ error: nameCheck.error });
-      }
-      const name = clipText(demoProfile.name || email.split('@')[0], 80);
-      gUser = {
+function appendQueryParam(pathWithQuery, key, value) {
+  const sep = pathWithQuery.includes('?') ? '&' : '?';
+  return `${pathWithQuery}${sep}${encodeURIComponent(key)}=${encodeURIComponent(value)}`;
+}
+
+async function resolveGoogleProfileFromBody(req) {
+  const { credential, demoProfile } = req.body || {};
+  const clientId = String(process.env.GOOGLE_CLIENT_ID || '').trim();
+
+  if (clientId && credential) {
+    const verified = await verifyGoogleCredential(credential);
+    if (!verified) {
+      return { ok: false, status: 401, error: 'Invalid Google credential.' };
+    }
+    return { ok: true, gUser: verified, isDemo: false };
+  }
+
+  if (ALLOW_DEMO_AUTH && !clientId && demoProfile?.email) {
+    const email = String(demoProfile.email).trim().toLowerCase();
+    if (!isValidEmail(email) || email.length > 254) {
+      return { ok: false, status: 400, error: 'Valid Google email address required.' };
+    }
+    const existingRoleRow = db.prepare('SELECT role FROM users WHERE email = ?').get(email);
+    if (existingRoleRow?.role === 'admin') {
+      return { ok: false, status: 403, error: 'Demo Google sign-in cannot access admin accounts.' };
+    }
+    const rawName = clipText(demoProfile.name || email.split('@')[0], 80);
+    const nameCheck = validateDisplayName(rawName);
+    if (!nameCheck.ok) {
+      logModerationEvent({
+        ip: req.ip || '',
+        actionType: 'google_demo_auth',
+        violationType: nameCheck.violationType,
+        detail: nameCheck.error,
+        snippet: demoProfile.name || email,
+      });
+      return { ok: false, status: 400, error: nameCheck.error };
+    }
+    return {
+      ok: true,
+      gUser: {
         google_id: `demo-google-${email}`,
         email,
-        name,
+        name: rawName,
         avatar_url: '',
-      };
-    } else {
-      return res.status(400).json({ error: 'Google credential verification is required.' });
+        email_verified: true,
+      },
+      isDemo: true,
+    };
+  }
+
+  return { ok: false, status: 400, error: 'Google credential verification is required.' };
+}
+
+function resolveOrCreateGoogleUser({
+  req,
+  gUser,
+  acceptedTerms = false,
+  marketingConsent = false,
+  displayNameOverride,
+  homeCity,
+  linkUserId = null,
+}) {
+  const cleanEmail = String(gUser.email || '').trim().toLowerCase();
+  if (!isValidEmail(cleanEmail) || cleanEmail.length > 254) {
+    return { ok: false, status: 400, error: 'Valid Google email address required.' };
+  }
+
+  let finalName = clipText(displayNameOverride ?? gUser.name ?? cleanEmail.split('@')[0], 80);
+  const nameCheck = validateDisplayName(finalName);
+  if (!nameCheck.ok) {
+    if (displayNameOverride !== undefined && String(displayNameOverride).trim() !== '') {
+      logModerationEvent({
+        ip: req.ip || '',
+        actionType: 'google_register',
+        violationType: nameCheck.violationType,
+        detail: nameCheck.error,
+        snippet: finalName,
+      });
+      return { ok: false, status: 400, error: nameCheck.error };
+    }
+    finalName = 'Warsaw Member';
+  }
+
+  const cleanCity = clipText(homeCity || 'Warsaw, Poland', 80) || 'Warsaw, Poland';
+  if (homeCity !== undefined && String(homeCity).trim() !== '') {
+    const cityCheck = enforceTextSafety(
+      req,
+      { home_city: cleanCity },
+      { actionType: 'google_register_city', checkPhone: true }
+    );
+    if (!cityCheck.ok) {
+      return { ok: false, status: cityCheck.status, code: cityCheck.code, error: cityCheck.error };
+    }
+  }
+
+  const safeAvatar = isSafeOAuthAvatarUrl(gUser.avatar_url) ? gUser.avatar_url || '' : '';
+
+  if (linkUserId) {
+    const targetUser = db.prepare('SELECT * FROM users WHERE id = ?').get(linkUserId);
+    if (!targetUser || targetUser.status !== 'active') {
+      return { ok: false, status: 404, error: 'Account not found.' };
+    }
+    if (targetUser.role === 'admin') {
+      return { ok: false, status: 403, error: 'Administrator accounts cannot be linked to Google.' };
+    }
+    const existingGoogleOwner = db
+      .prepare('SELECT id FROM users WHERE google_id = ? AND id != ?')
+      .get(gUser.google_id, linkUserId);
+    if (existingGoogleOwner) {
+      return { ok: false, status: 409, error: 'This Google account is already linked to another Nomady account.' };
+    }
+    const existingEmailOwner = db
+      .prepare('SELECT id FROM users WHERE email = ? AND id != ?')
+      .get(cleanEmail, linkUserId);
+    if (existingEmailOwner) {
+      return { ok: false, status: 409, error: 'This Google email belongs to another Nomady account.' };
+    }
+    if (targetUser.google_id && targetUser.google_id !== gUser.google_id) {
+      return { ok: false, status: 409, error: 'Your account is already linked to a different Google account.' };
     }
 
-    if (!validateDisplayName(gUser.name).ok) {
-      gUser.name = 'Warsaw Member';
-    }
-    const safeAvatar = isSafeOAuthAvatarUrl(gUser.avatar_url) ? gUser.avatar_url || '' : '';
+    const emailMatches = cleanEmail === String(targetUser.email || '').toLowerCase();
+    db.prepare(`
+      UPDATE users
+      SET google_id = ?,
+          verified = CASE WHEN ? THEN 1 ELSE verified END,
+          email_verified = CASE WHEN ? THEN 1 ELSE email_verified END,
+          avatar_url = CASE WHEN COALESCE(avatar_url, '') = '' THEN ? ELSE avatar_url END
+      WHERE id = ?
+    `).run(gUser.google_id, emailMatches ? 1 : 0, emailMatches ? 1 : 0, safeAvatar, linkUserId);
 
-    let user = db.prepare('SELECT * FROM users WHERE email = ?').get(gUser.email.toLowerCase());
-    if (user?.role === 'admin') {
-      return res.status(403).json({ error: 'Administrator accounts must sign in with email and password.' });
-    }
-    if (user && user.google_id && user.google_id !== gUser.google_id) {
-      return res.status(403).json({ error: 'This email is linked to a different Google account.' });
-    }
-    if (!user) {
-      if (req.body?.accepted_terms !== true) {
-        return res.status(400).json({
-          error: 'You must confirm you are 18+ and accept the Terms of Service & Privacy Policy (RODO) to create an account.',
-          code: 'TERMS_REQUIRED',
-        });
-      }
-      const mktConsent = req.body?.marketing_consent === true ? 1 : 0;
-      const mktAt = mktConsent ? new Date().toISOString() : null;
-      const info = db.prepare(`
-        INSERT INTO users (name, email, google_id, avatar_url, verified, email_verified, role, home_city, terms_accepted_at, marketing_consent, marketing_consent_at)
-        VALUES (?, ?, ?, ?, 1, 1, 'user', 'Warsaw, Poland', CURRENT_TIMESTAMP, ?, ?)
-      `).run(gUser.name, gUser.email.toLowerCase(), gUser.google_id, safeAvatar, mktConsent, mktAt);
-      user = db.prepare('SELECT * FROM users WHERE id = ?').get(info.lastInsertRowid);
-    } else if (!user.google_id) {
+    const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(linkUserId);
+    return { ok: true, user: updated, isNewUser: false };
+  }
+
+  let user = db.prepare('SELECT * FROM users WHERE google_id = ?').get(gUser.google_id);
+  if (!user) {
+    user = db.prepare('SELECT * FROM users WHERE email = ?').get(cleanEmail);
+  }
+  if (user?.role === 'admin') {
+    return {
+      ok: false,
+      status: 403,
+      errorCode: 'admin_blocked',
+      error: 'Administrator accounts must sign in with email and password.',
+    };
+  }
+  if (user && user.google_id && user.google_id !== gUser.google_id) {
+    return {
+      ok: false,
+      status: 403,
+      errorCode: 'different_account',
+      error: 'This email is linked to a different Google account.',
+    };
+  }
+  if (user && user.status !== 'active') {
+    return {
+      ok: false,
+      status: 403,
+      errorCode: 'suspended',
+      error: 'Account is suspended.',
+    };
+  }
+
+  if (user) {
+    if (!user.google_id) {
       if (!user.email_verified) {
         // Invalidate any unverified attacker-set password/sessions when Google verifies ownership first
-        db.prepare(
-          'UPDATE users SET google_id = ?, verified = 1, email_verified = 1, password_hash = NULL, token_version = COALESCE(token_version, 0) + 1 WHERE id = ?'
-        ).run(gUser.google_id, user.id);
+        db.prepare(`
+          UPDATE users
+          SET google_id = ?,
+              verified = 1,
+              email_verified = 1,
+              password_hash = NULL,
+              token_version = COALESCE(token_version, 0) + 1,
+              avatar_url = CASE WHEN COALESCE(avatar_url, '') = '' THEN ? ELSE avatar_url END
+          WHERE id = ?
+        `).run(gUser.google_id, safeAvatar, user.id);
       } else {
-        db.prepare('UPDATE users SET google_id = ?, verified = 1, email_verified = 1 WHERE id = ?').run(
-          gUser.google_id,
-          user.id
-        );
+        db.prepare(`
+          UPDATE users
+          SET google_id = ?,
+              verified = 1,
+              email_verified = 1,
+              avatar_url = CASE WHEN COALESCE(avatar_url, '') = '' THEN ? ELSE avatar_url END
+          WHERE id = ?
+        `).run(gUser.google_id, safeAvatar, user.id);
       }
-      user = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+    } else if (!user.avatar_url && safeAvatar) {
+      db.prepare('UPDATE users SET avatar_url = ? WHERE id = ?').run(safeAvatar, user.id);
+    }
+    const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+    return { ok: true, user: updated, isNewUser: false };
+  }
+
+  if (acceptedTerms !== true) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'TERMS_REQUIRED',
+      error: 'You must confirm you are 18+ and accept the Terms of Service & Privacy Policy (RODO) to create an account.',
+      profile: {
+        name: finalName,
+        email: cleanEmail,
+        avatar_url: safeAvatar,
+      },
+    };
+  }
+
+  const mktConsent = marketingConsent === true ? 1 : 0;
+  const mktAt = mktConsent ? new Date().toISOString() : null;
+  const info = db.prepare(`
+    INSERT INTO users (name, email, google_id, avatar_url, verified, email_verified, role, home_city, terms_accepted_at, marketing_consent, marketing_consent_at)
+    VALUES (?, ?, ?, ?, 1, 1, 'user', ?, CURRENT_TIMESTAMP, ?, ?)
+  `).run(finalName, cleanEmail, gUser.google_id, safeAvatar, cleanCity, mktConsent, mktAt);
+
+  const created = db.prepare('SELECT * FROM users WHERE id = ?').get(info.lastInsertRowid);
+  return { ok: true, user: created, isNewUser: true };
+}
+
+router.post('/google', async (req, res) => {
+  try {
+    let gUser = null;
+    let isDemo = false;
+
+    if (req.body?.credential || req.body?.demoProfile) {
+      const resolved = await resolveGoogleProfileFromBody(req);
+      if (!resolved.ok) {
+        return res.status(resolved.status).json({ error: resolved.error });
+      }
+      gUser = resolved.gUser;
+      isDemo = resolved.isDemo;
+    } else {
+      const pending = verifyGooglePendingToken(req.cookies?.[GOOGLE_PENDING_COOKIE]);
+      if (!pending) {
+        return res.status(400).json({ error: 'Google credential verification is required.' });
+      }
+      gUser = pending;
     }
 
-    if (user.status !== 'active') {
-      return res.status(403).json({ error: 'Account is suspended.' });
+    const result = resolveOrCreateGoogleUser({
+      req,
+      gUser,
+      acceptedTerms: req.body?.accepted_terms === true,
+      marketingConsent: req.body?.marketing_consent === true,
+      displayNameOverride: req.body?.name,
+      homeCity: req.body?.home_city,
+    });
+
+    if (!result.ok) {
+      if (result.code === 'TERMS_REQUIRED') {
+        const pendingToken = signGooglePendingToken({
+          ...gUser,
+          name: result.profile.name,
+          avatar_url: result.profile.avatar_url,
+        });
+        setGoogleCookie(res, GOOGLE_PENDING_COOKIE, pendingToken, 15 * 60 * 1000);
+        return res.status(400).json({
+          error: result.error,
+          code: 'TERMS_REQUIRED',
+          profile: result.profile,
+        });
+      }
+      return res.status(result.status).json({ error: result.error, code: result.code });
     }
 
-    const token = signToken(user);
+    clearGoogleCookie(res, GOOGLE_PENDING_COOKIE);
+    const token = signToken(result.user);
     setAuthCookie(res, token);
-    res.json({ user: sanitizeUser(user), token: IS_PROD ? undefined : token, googleDemo: ALLOW_DEMO_AUTH && !process.env.GOOGLE_CLIENT_ID });
+    res.json({
+      user: sanitizeUser(result.user),
+      token: IS_PROD ? undefined : token,
+      isNewUser: result.isNewUser,
+      googleDemo: isDemo,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+router.get('/google/start', optionalAuth, (req, res) => {
+  const cfg = getGoogleOAuthConfig(req);
+  const rawMode = String(req.query?.mode || 'login');
+  const mode = rawMode === 'register' || rawMode === 'link' ? rawMode : 'login';
+  const defaultReturn = mode === 'link' ? '/dashboard?tab=account' : '/dashboard';
+  const returnTo = sanitizeReturnTo(req.query?.returnTo, defaultReturn);
+
+  if (!cfg.oauthFlowEnabled) {
+    const errTarget = mode === 'link' ? '/dashboard?tab=account' : '/login';
+    return res.redirect(appendQueryParam(errTarget, 'google_error', 'not_configured'));
+  }
+
+  if (mode === 'link' && !req.user?.id) {
+    return res.redirect(`/login?returnTo=${encodeURIComponent('/dashboard?tab=account')}`);
+  }
+
+  const acceptedTerms = req.query?.accepted_terms === '1' || req.query?.accepted_terms === 'true';
+  const marketingConsent = req.query?.marketing_consent === '1' || req.query?.marketing_consent === 'true';
+
+  const codeVerifier = crypto.randomBytes(32).toString('base64url');
+  const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
+  const state = crypto.randomBytes(24).toString('hex');
+  const nonce = crypto.randomBytes(24).toString('hex');
+
+  const stateToken = signOAuthState({
+    state,
+    codeVerifier,
+    nonce,
+    mode,
+    returnTo,
+    acceptedTerms,
+    marketingConsent,
+    linkUserId: mode === 'link' ? req.user.id : null,
+  });
+
+  setGoogleCookie(res, GOOGLE_OAUTH_STATE_COOKIE, stateToken, 10 * 60 * 1000);
+
+  const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  authUrl.searchParams.set('client_id', cfg.clientId);
+  authUrl.searchParams.set('redirect_uri', cfg.redirectUri);
+  authUrl.searchParams.set('response_type', 'code');
+  authUrl.searchParams.set('scope', 'openid email profile');
+  authUrl.searchParams.set('state', state);
+  authUrl.searchParams.set('nonce', nonce);
+  authUrl.searchParams.set('code_challenge', codeChallenge);
+  authUrl.searchParams.set('code_challenge_method', 'S256');
+  authUrl.searchParams.set('prompt', 'select_account');
+
+  return res.redirect(authUrl.toString());
+});
+
+router.get('/google/callback', optionalAuth, async (req, res) => {
+  const stateCookie = req.cookies?.[GOOGLE_OAUTH_STATE_COOKIE];
+  clearGoogleCookie(res, GOOGLE_OAUTH_STATE_COOKIE);
+  const stateObj = verifyOAuthState(stateCookie);
+
+  const fallbackTarget = stateObj?.mode === 'link' ? '/dashboard?tab=account' : '/login';
+  const redirectWithError = (errCode, target = fallbackTarget) =>
+    res.redirect(appendQueryParam(target, 'google_error', errCode));
+
+  if (req.query?.error) {
+    const code = req.query.error === 'access_denied' ? 'cancelled' : 'failed';
+    return redirectWithError(code);
+  }
+
+  if (!stateObj || !req.query?.code || String(req.query?.state || '') !== stateObj.state) {
+    return redirectWithError('invalid_state');
+  }
+
+  const cfg = getGoogleOAuthConfig(req);
+  if (!cfg.oauthFlowEnabled) {
+    return redirectWithError('not_configured');
+  }
+
+  try {
+    const tokenParams = new URLSearchParams({
+      code: String(req.query.code),
+      client_id: cfg.clientId,
+      client_secret: cfg.clientSecret,
+      redirect_uri: cfg.redirectUri,
+      grant_type: 'authorization_code',
+      code_verifier: stateObj.codeVerifier,
+    });
+
+    const tokenResp = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: tokenParams.toString(),
+      signal: AbortSignal.timeout(10000),
+    });
+
+    if (!tokenResp.ok) {
+      return redirectWithError('failed');
+    }
+
+    const tokenData = await tokenResp.json();
+    const gUser = await verifyGoogleCredential(tokenData?.id_token, { expectedNonce: stateObj.nonce });
+    if (!gUser) {
+      return redirectWithError('failed');
+    }
+
+    if (stateObj.mode === 'link') {
+      if (!req.user?.id || req.user.id !== stateObj.linkUserId) {
+        return redirectWithError('session_expired', '/login');
+      }
+      const linkRes = resolveOrCreateGoogleUser({
+        req,
+        gUser,
+        linkUserId: stateObj.linkUserId,
+      });
+      if (!linkRes.ok) {
+        const errCode = linkRes.status === 409 ? 'already_linked' : 'failed';
+        return redirectWithError(errCode, '/dashboard?tab=account');
+      }
+      const target = sanitizeReturnTo(stateObj.returnTo, '/dashboard?tab=account');
+      return res.redirect(appendQueryParam(target, 'google_linked', '1'));
+    }
+
+    const result = resolveOrCreateGoogleUser({
+      req,
+      gUser,
+      acceptedTerms: stateObj.acceptedTerms === true,
+      marketingConsent: stateObj.marketingConsent === true,
+    });
+
+    if (!result.ok) {
+      if (result.code === 'TERMS_REQUIRED') {
+        const pendingToken = signGooglePendingToken({
+          ...gUser,
+          name: result.profile.name,
+          avatar_url: result.profile.avatar_url,
+        });
+        setGoogleCookie(res, GOOGLE_PENDING_COOKIE, pendingToken, 15 * 60 * 1000);
+        const returnTo = sanitizeReturnTo(stateObj.returnTo, '/dashboard');
+        return res.redirect(`/register?google_complete=1&returnTo=${encodeURIComponent(returnTo)}`);
+      }
+      return redirectWithError(result.errorCode || 'failed', '/login');
+    }
+
+    clearGoogleCookie(res, GOOGLE_PENDING_COOKIE);
+    const token = signToken(result.user);
+    setAuthCookie(res, token);
+    const target = sanitizeReturnTo(stateObj.returnTo, '/dashboard');
+    return res.redirect(appendQueryParam(target, 'google_auth', result.isNewUser ? 'welcome' : 'ok'));
+  } catch {
+    return redirectWithError('failed');
+  }
+});
+
+router.get('/google/pending', (req, res) => {
+  const pending = verifyGooglePendingToken(req.cookies?.[GOOGLE_PENDING_COOKIE]);
+  if (!pending) {
+    return res.json({ profile: null });
+  }
+  return res.json({
+    profile: {
+      name: pending.name,
+      email: pending.email,
+      avatar_url: isSafeOAuthAvatarUrl(pending.avatar_url) ? pending.avatar_url : '',
+    },
+  });
+});
+
+router.post('/google/complete', (req, res) => {
+  try {
+    const pending = verifyGooglePendingToken(req.cookies?.[GOOGLE_PENDING_COOKIE]);
+    if (!pending) {
+      return res.status(400).json({
+        error: 'Your Google sign-up session expired. Please continue with Google again.',
+      });
+    }
+    if (req.body?.accepted_terms !== true) {
+      return res.status(400).json({
+        error: 'You must confirm you are 18+ and accept the Terms of Service & Privacy Policy (RODO) to create an account.',
+        code: 'TERMS_REQUIRED',
+      });
+    }
+
+    const result = resolveOrCreateGoogleUser({
+      req,
+      gUser: pending,
+      acceptedTerms: true,
+      marketingConsent: req.body?.marketing_consent === true,
+      displayNameOverride: req.body?.name,
+      homeCity: req.body?.home_city,
+    });
+
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error, code: result.code });
+    }
+
+    clearGoogleCookie(res, GOOGLE_PENDING_COOKIE);
+    const token = signToken(result.user);
+    setAuthCookie(res, token);
+    return res.json({
+      user: sanitizeUser(result.user),
+      token: IS_PROD ? undefined : token,
+      isNewUser: result.isNewUser,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/google/cancel-pending', (_req, res) => {
+  clearGoogleCookie(res, GOOGLE_PENDING_COOKIE);
+  res.json({ ok: true });
+});
+
+router.post('/google/link', requireAuth, async (req, res) => {
+  try {
+    const resolved = await resolveGoogleProfileFromBody(req);
+    if (!resolved.ok) {
+      return res.status(resolved.status).json({ error: resolved.error });
+    }
+    const result = resolveOrCreateGoogleUser({
+      req,
+      gUser: resolved.gUser,
+      linkUserId: req.user.id,
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    return res.json({ user: sanitizeUser(result.user) });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+router.delete('/google/link', requireAuth, (req, res) => {
+  try {
+    const row = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+    if (!row) return res.status(404).json({ error: 'User not found.' });
+    if (!row.google_id) {
+      return res.json({ user: sanitizeUser(row) });
+    }
+    if (!row.password_hash) {
+      return res.status(400).json({
+        error: 'Set an account password before disconnecting Google so you do not get locked out.',
+      });
+    }
+    db.prepare('UPDATE users SET google_id = NULL WHERE id = ?').run(req.user.id);
+    const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+    return res.json({ user: sanitizeUser(updated) });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
   }
 });
 
@@ -316,10 +782,9 @@ router.post('/change-password', requireAuth, (req, res) => {
       clearAuthFailures(lockKey);
     }
     const nextHash = hashPassword(String(newPassword));
-    db.prepare('UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?').run(
-      nextHash,
-      req.user.id
-    );
+    db.prepare(
+      'UPDATE users SET password_hash = ?, token_version = token_version + 1, admin_token_version = COALESCE(admin_token_version, 0) + 1 WHERE id = ?'
+    ).run(nextHash, req.user.id);
     const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
     const freshToken = signToken(updated);
     setAuthCookie(res, freshToken);
@@ -349,10 +814,16 @@ router.post('/send-otp', requireAuth, async (req, res) => {
         error: 'SMS delivery is not yet configured on this server. Please verify via email instead.',
       });
     }
-    const smsCooldown = getOtpCooldownSeconds('verify_otp_sms', `${req.user.id}:${normalizedPhone}`);
+    const smsCooldown = getOtpCooldownSeconds('verify_otp_sms', `${req.user.id}:${normalizedPhone}`, 60_000);
     if (smsCooldown > 0) {
       return res.status(429).json({ error: `Please wait ${smsCooldown}s before requesting another SMS code.` });
     }
+    // Anti SMS-pumping cap per user per hour
+    const recentSmsKey = `sms_send_cap:${req.user.id}`;
+    if (getLockRemainingMs(recentSmsKey) > 0) {
+      return res.status(429).json({ error: 'Too many SMS codes requested. Please try again later.' });
+    }
+    recordAuthFailure(recentSmsKey, 5, 60 * 60 * 1000);
     const code = issueAuthCode('verify_otp_sms', `${req.user.id}:${normalizedPhone}`);
     let smsRes = null;
     if (smsReady) {
@@ -426,10 +897,9 @@ router.post('/verify-otp', requireAuth, (req, res) => {
           : 'Invalid or expired 6-digit SMS verification code.';
       return res.status(400).json({ error: msg });
     }
-    db.prepare('UPDATE users SET phone = ?, phone_verified = 1, verified = 1 WHERE id = ?').run(
-      normalizedPhone,
-      req.user.id
-    );
+    db.prepare(
+      'UPDATE users SET phone = ?, phone_verified = 1, verified = CASE WHEN email_verified = 1 THEN 1 ELSE 0 END WHERE id = ?'
+    ).run(normalizedPhone, req.user.id);
     const updated = sanitizeUser(db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id));
     return res.json({ user: updated });
   }
@@ -442,12 +912,14 @@ router.post('/verify-otp', requireAuth, (req, res) => {
         : 'Invalid or expired 6-digit verification code.';
     return res.status(400).json({ error: msg });
   }
-  db.prepare('UPDATE users SET email_verified = 1, verified = 1 WHERE id = ?').run(req.user.id);
+  db.prepare(
+    'UPDATE users SET email_verified = 1, verified = CASE WHEN phone_verified = 1 THEN 1 ELSE 0 END WHERE id = ?'
+  ).run(req.user.id);
   const updated = sanitizeUser(db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id));
   res.json({ user: updated });
 });
 
-router.post('/forgot-password', async (req, res) => {
+router.post('/forgot-password', (req, res) => {
   const cleanEmail = String(req.body?.email || '').trim().toLowerCase();
   if (!isValidEmail(cleanEmail)) {
     return res.status(400).json({ error: 'Valid email address is required.' });
@@ -456,19 +928,25 @@ router.post('/forgot-password', async (req, res) => {
   if (!smtpReady && !ALLOW_DEMO_AUTH) {
     return res.status(503).json({ error: 'Password reset email delivery (SMTP) is not yet configured.' });
   }
-  const user = db.prepare('SELECT id FROM users WHERE email = ? AND status = ?').get(cleanEmail, 'active');
+  const resetCooldown = getOtpCooldownSeconds('reset_password', cleanEmail, 60_000);
+  if (resetCooldown > 0) {
+    return res.json({
+      ok: true,
+      delivered: smtpReady,
+      message: 'If an account exists for this email, a verification code has been issued.',
+    });
+  }
+  const user = db.prepare("SELECT id, role FROM users WHERE email = ? AND status = 'active'").get(cleanEmail);
   let devCode;
-  if (user) {
+  if (user && user.role !== 'admin') {
     const code = issueAuthCode('reset_password', cleanEmail);
     if (smtpReady) {
-      const mailRes = await sendTransactionalEmail({
+      // Send asynchronously to avoid response-time account enumeration
+      sendTransactionalEmail({
         to: cleanEmail,
         subject: 'Nomady Warsaw — Password Reset Code / Reset hasła',
         text: `Your Nomady Warsaw password reset code is: ${code}\nIt expires in 10 minutes.\n\nTwój kod resetowania hasła Nomady Warszawa: ${code}\nKod wygasa za 10 minut.`,
-      });
-      if (!mailRes.sent && !ALLOW_DEMO_AUTH) {
-        return res.status(503).json({ error: 'Failed to send password reset email. Please try again later.' });
-      }
+      }).catch(() => {});
     } else if (ALLOW_DEMO_AUTH) {
       devCode = code;
     }
@@ -496,17 +974,17 @@ router.post('/reset-password', (req, res) => {
   if (!check.ok) {
     return res.status(400).json({ error: 'Invalid or expired reset code.' });
   }
-  const userCheck = db.prepare('SELECT id, status FROM users WHERE email = ?').get(cleanEmail);
-  if (!userCheck || userCheck.status !== 'active') {
+  const userCheck = db.prepare('SELECT id, status, role FROM users WHERE email = ?').get(cleanEmail);
+  if (!userCheck || userCheck.status !== 'active' || userCheck.role === 'admin') {
     return res.status(400).json({ error: 'Invalid or expired reset code.' });
   }
   const nextHash = hashPassword(newPassword);
-  db.prepare('UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE email = ?').run(
-    nextHash,
-    cleanEmail
-  );
+  db.prepare(
+    'UPDATE users SET password_hash = ?, token_version = token_version + 1, admin_token_version = COALESCE(admin_token_version, 0) + 1 WHERE email = ?'
+  ).run(nextHash, cleanEmail);
   const escapedEmail = cleanEmail.replace(/[\\%_]/g, '\\$&');
   db.prepare("DELETE FROM auth_failures WHERE key LIKE ? ESCAPE '\\'").run(`login:${escapedEmail}|%`);
+  db.prepare('DELETE FROM auth_failures WHERE key = ?').run(`login_email:${cleanEmail}`);
   const user = db.prepare('SELECT * FROM users WHERE email = ?').get(cleanEmail);
   const token = signToken(user);
   setAuthCookie(res, token);

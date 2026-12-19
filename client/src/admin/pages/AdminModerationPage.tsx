@@ -155,6 +155,7 @@ export const AdminModerationPage: React.FC = () => {
                     </button>
                     <button
                       type="button"
+                      aria-label={isPl ? `Usuń zgłoszenie DSA-${dn.id}` : `Delete DSA-${dn.id}`}
                       onClick={async () => {
                         if (!window.confirm(isPl ? `Usunąć zgłoszenie DSA-${dn.id}?` : `Delete DSA-${dn.id}?`)) return;
                         try {
@@ -377,6 +378,7 @@ export const AdminModerationPage: React.FC = () => {
                     </button>
                     <button
                       type="button"
+                      aria-label={isPl ? 'Usuń opinię' : 'Delete review'}
                       onClick={async () => {
                         if (!window.confirm(isPl ? 'Trwale usunąć opinię?' : 'Permanently delete this review?')) return;
                         try {

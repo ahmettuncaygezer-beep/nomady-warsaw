@@ -121,7 +121,6 @@ router.post('/', optionalAuth, async (req, res) => {
       ok: true,
       confirmation_id: confirmationId,
       email_sent: Boolean(mailRes.sent),
-      destination,
     });
   } catch (err) {
     return res.status(500).json({ error: err.message });

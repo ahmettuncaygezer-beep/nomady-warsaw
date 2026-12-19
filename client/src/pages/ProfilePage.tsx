@@ -35,7 +35,7 @@ interface PublicProfileResponse {
 export const ProfilePage: React.FC = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user: me, lang, openAuthThen, notify } = useApp();
+  const { lang, openAuthThen, notify } = useApp();
   const [data, setData] = useState<PublicProfileResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -132,7 +132,9 @@ export const ProfilePage: React.FC = () => {
                       : 'Warsaw'}
                 </span>
                 <span>·</span>
-                <span>{lang === 'pl' ? `Z: ${translateHomeCity(member.home_city, lang)}` : `From ${member.home_city}`}</span>
+                {member.home_city ? (
+                  <span>{lang === 'pl' ? `Z: ${translateHomeCity(member.home_city, lang)}` : `From ${member.home_city}`}</span>
+                ) : null}
                 <span>·</span>
                 <span>
                   <Star className="w-3.5 h-3.5 inline fill-nomad-amber text-nomad-amber" />{' '}

@@ -157,21 +157,21 @@ export const AdminCmsPage: React.FC = () => {
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <label className="block space-y-1">
-                    <span className="font-semibold text-slate-600">{isPl ? 'Tekst (EN)' : 'Banner Text (EN)'}</span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                  <label className="flex flex-col justify-between h-full gap-1">
+                    <span className="font-semibold text-slate-600 leading-tight">{isPl ? 'Tekst (EN)' : 'Banner Text (EN)'}</span>
                     <input
                       value={cms.announcement_en || ''}
                       onChange={(e) => setCms({ ...cms, announcement_en: e.target.value })}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200"
+                      className="w-full h-[34px] px-3 rounded-lg border border-slate-200"
                     />
                   </label>
-                  <label className="block space-y-1">
-                    <span className="font-semibold text-slate-600">{isPl ? 'Tekst (PL)' : 'Banner Text (PL)'}</span>
+                  <label className="flex flex-col justify-between h-full gap-1">
+                    <span className="font-semibold text-slate-600 leading-tight">{isPl ? 'Tekst (PL)' : 'Banner Text (PL)'}</span>
                     <input
                       value={cms.announcement_pl || ''}
                       onChange={(e) => setCms({ ...cms, announcement_pl: e.target.value })}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200"
+                      className="w-full h-[34px] px-3 rounded-lg border border-slate-200"
                     />
                   </label>
                 </div>
@@ -182,7 +182,7 @@ export const AdminCmsPage: React.FC = () => {
                 <h2 className="font-display font-bold text-sm text-slate-900">
                   {isPl ? 'Sekcja Hero Strony Głównej' : 'Homepage Hero Copy'}
                 </h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-end">
                   <label className="block space-y-1">
                     <span className="font-semibold text-slate-600">Hero Eyebrow (EN)</span>
                     <input value={cms.hero_eyebrow_en || ''} onChange={(e) => setCms({ ...cms, hero_eyebrow_en: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
@@ -322,29 +322,37 @@ export const AdminCmsPage: React.FC = () => {
 
           {subTab === 'legal' && (
             <div className="space-y-5">
-              <div className="p-5 rounded-xl bg-white border border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <label className="block space-y-1">
-                  <span className="font-semibold text-slate-700">{isPl ? 'Prowizja platformy (%)' : 'Platform Commission (%)'}</span>
+              <div className="p-5 rounded-xl bg-white border border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+                <label className="flex flex-col justify-between h-full gap-1">
+                  <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Prowizja platformy (%)' : 'Platform Commission (%)'}</span>
                   <input
                     type="number"
                     step="0.5"
                     min={0}
                     max={20}
                     value={cms.commission_rate}
-                    onChange={(e) => setCms({ ...cms, commission_rate: Number(e.target.value) })}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200"
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      if (raw === '') return;
+                      setCms({ ...cms, commission_rate: Number(raw) });
+                    }}
+                    className="w-full h-[34px] px-3 rounded-lg border border-slate-200"
                   />
                 </label>
-                <label className="block space-y-1">
-                  <span className="font-semibold text-slate-700">{isPl ? 'Kurs EUR (PLN za 1 EUR)' : 'EUR Exchange Rate (PLN per 1 EUR)'}</span>
+                <label className="flex flex-col justify-between h-full gap-1">
+                  <span className="font-semibold text-slate-700 leading-tight">{isPl ? 'Kurs EUR (PLN za 1 EUR)' : 'EUR Exchange Rate (PLN per 1 EUR)'}</span>
                   <input
                     type="number"
                     step="0.05"
                     min={1}
                     max={20}
                     value={cms.eur_rate}
-                    onChange={(e) => setCms({ ...cms, eur_rate: Number(e.target.value) })}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200"
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      if (raw === '') return;
+                      setCms({ ...cms, eur_rate: Number(raw) });
+                    }}
+                    className="w-full h-[34px] px-3 rounded-lg border border-slate-200"
                   />
                 </label>
               </div>
@@ -360,7 +368,7 @@ export const AdminCmsPage: React.FC = () => {
                       : 'Blank registry fields display as "in registration" in the legal pages until filled in.'}
                   </p>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                   {[
                     { key: 'legal_name', label: isPl ? 'Nazwa spółki' : 'Company Name', ph: 'Nomady spółka z ograniczoną odpowiedzialnością' },
                     { key: 'terms_effective_date', label: isPl ? 'Data obowiązywania Regulaminu' : 'Terms Effective Date', ph: '2026-01-01' },
@@ -377,11 +385,13 @@ export const AdminCmsPage: React.FC = () => {
                     { key: 'partners_email', label: isPl ? 'E-mail dla partnerów' : 'Partnerships Email', ph: 'partners@thenomady.com' },
                     { key: 'support_hours', label: isPl ? 'Godziny odpowiedzi' : 'Support Hours', ph: 'Mon – Fri, 09:00 – 18:00 CET' },
                     { key: 'social_instagram', label: 'Instagram URL', ph: 'https://www.instagram.com/thenomady.pl/' },
+                    { key: 'social_facebook', label: 'Facebook URL', ph: 'https://www.facebook.com/share/1dTUL1PSf6/?mibextid=wwXIfr' },
                     { key: 'payment_provider_name', label: isPl ? 'Dostawca płatności' : 'Payment Provider', ph: 'Stripe Technology Europe, Ltd.' },
                   ].map((f) => (
                     <label key={f.key} className="block space-y-1">
                       <span className="font-semibold text-slate-700">{f.label}</span>
                       <input
+                        type={f.key.includes('email') ? 'email' : f.key.startsWith('social_') ? 'url' : 'text'}
                         value={String((cms as unknown as Record<string, unknown>)[f.key] || '')}
                         onChange={(e) => setCms({ ...cms, [f.key]: e.target.value })}
                         placeholder={f.ph}
